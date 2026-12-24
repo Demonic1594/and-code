@@ -48,6 +48,23 @@ class FilesSyntaxJavaMembersScriptTest : FilesJavaProject() {
     }
 
     @Test
+    fun `a pattern that is denied gives its name to what follows only where its branch leaves`() {
+        write(BASE, DEMO, A_BASE, "    int run() { return 1; }", "}")
+        write("src/demo/Other.java", DEMO, "class Other {", "    int run() { return 2; }", "}")
+        write(
+            USER,
+            DEMO,
+            "class User {",
+            "    Base it;",
+            "    int one(Object any) { if (!(any instanceof Other it)) { return 0; } return it.run(); }",
+            "    int two(Object any) { if (!(any instanceof Other it)) { any.hashCode(); } return it.run(); }",
+            "}",
+        )
+        assertEquals(listOf(ONE_AT_FOUR), callers("Other.run"))
+        assertEquals(listOf("5 exact: User.two"), callers("Base.run"))
+    }
+
+    @Test
     fun `a static import may name a class that only inherits the method`() {
         write("src/far/Top.java", FAR, "public class Top {", "    public static void run() {}", "}")
         write("src/far/Low.java", FAR, "public class Low extends Top {}")

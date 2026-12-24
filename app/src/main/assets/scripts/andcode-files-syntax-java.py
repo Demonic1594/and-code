@@ -497,7 +497,8 @@ def _matched_until(node):
 
 def _matched_after(source, node):
     """The rows as _local gives them, one more for the name [node] of a pattern that a condition asks not to match: that value is in
-    scope behind the statement, which its branch leaves (``if (!(x instanceof Foo foo)) return;``)."""
+    scope behind the statement where its branch leaves (``if (!(x instanceof Foo foo)) return;``), of a type that is not told
+    where that is not looked into."""
     row, at, denied = _local(source, node), node.parent, False
     if row is None or _LOCALS[node.parent.type] is not _matched:
         return [row] if row is not None else []
@@ -509,7 +510,23 @@ def _matched_after(source, node):
     if not denied or outer is None or outer.type not in ("if_statement", "while_statement"):
         return [row]
     branch = outer.child_by_field_name("consequence") or outer.child_by_field_name("body")
-    return [(*row[:3], branch.start_byte - 1), (*row[:2], branch.end_byte, _block_end(outer))]
+    leaves = True if outer.type == "while_statement" else _leaves(branch)
+    behind = [(row[0], row[1] if leaves else "", branch.end_byte, _block_end(outer))] if leaves is not False else []
+    return [(*row[:3], branch.start_byte - 1), *behind]
+
+
+def _leaves(node):
+    """Whether nothing goes on behind the statement [node], as one that returns; None where that is not looked into."""
+    if node.type in ("return_statement", "throw_statement", "break_statement", "continue_statement", "yield_statement"):
+        return True
+    if node.type == "block":
+        held = [child for child in node.named_children if not child.type.endswith("comment")]
+        return _leaves(held[-1]) if held else False
+    if node.type == "if_statement":
+        other = node.child_by_field_name("alternative")
+        either = [_leaves(node.child_by_field_name("consequence")), _leaves(other) if other is not None else False]
+        return False if False in either else None if None in either else True
+    return False if node.type in ("expression_statement", "local_variable_declaration", ";") else None
 
 
 def _block_end(node):

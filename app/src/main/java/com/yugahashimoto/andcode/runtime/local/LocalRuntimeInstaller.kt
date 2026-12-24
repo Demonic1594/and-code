@@ -1020,6 +1020,7 @@ class LocalRuntimeInstaller(
             "andcode-files-rename.py" to "andcode-files-rename.py",
             "andcode-files-text.py" to "andcode-files-text.py",
             "andcode-files-packages.py" to "andcode-files-packages.py",
+            "andcode-files-bases.py" to "andcode-files-bases.py",
             "andcode-files-profile.py" to "andcode-files-profile.py",
             "andcode-files-lsp.py" to "andcode-files-lsp.py",
             "andcode-files-grep.py" to "andcode-files-grep.py",
@@ -1036,6 +1037,7 @@ class LocalRuntimeInstaller(
                 (assetName, scriptName) ->
             context.assets.open("scripts/$assetName").use { input -> replaceGuestScript(rootfs, "usr/local/bin/$scriptName", input) }
         }
+        deleteCompiledGuestScripts(rootfs)
     }
 
     private fun copyCaCertificates(

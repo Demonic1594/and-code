@@ -142,7 +142,7 @@ _CTOR_CHAIN = re.compile(r"(?<![\w$.])(?:new\s+)?([A-Z][\w$]*)\s*(?:<[^<>()]*>)?
 # `this._store.` and `self._store.`: a field of the class the call is in, which no local can hide.
 _OWN_FIELD = re.compile(r"\b(?:this|self)\s*(?:\.|->)\s*#?\s*$")
 _IMPORT_LINE = re.compile(
-    r"^\s*(?:import\b|package\b|from\s+\S+\s+import\b|using\b|#\s*include\b|export\s+(?:\*|\{[^}]*\})\s+from\b|use\b)"
+    r"^\s*(?:(?:import|using|use)\b(?!\s*\()|package\b|from\s+\S+\s+import\b|#\s*include\b|export\s+(?:\*|\{[^}]*\})\s+from\b)"
     r"|\brequire\s*\(\s*['\"]"
 )
 _STRINGS_IN_LINE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`(?:\\.|[^`\\])*`')
@@ -820,12 +820,9 @@ def _python_bases(header):
 
 
 # Each language's way to write a header; the complexity predates the longer ones being read. skipcq: PY-R1000
-def _supers(masked, lang):
-    """Class name -> the simple names of the types it extends or implements, read from its header."""
+def class_headers(masked, lang):
+    """(name, header, what of that names the types it extends or implements) of each class of [masked]."""
     family = FAMILY.get(lang, lang)
-    if family not in ("jvm", "python", "js"):
-        return {}
-    found = {}
     for match in _CLASS_HEAD.finditer(masked):
         i = match.end()
         j = stop = min(len(masked), i + MAX_HEADER)
@@ -864,11 +861,20 @@ def _supers(masked, lang):
             names = header[k + 1 :] if k < len(header) else ""
             names += " " + " ".join(re.findall(r"\b(?:extends|implements)\s+([^{]+)", header))
         names = re.sub(r"<[^<>]*>", "", re.sub(r"<[^<>]*>", "", names))
-        names = re.sub(r"\([^()]*\)", "", names)
-        supers = {m.group(1) for m in (_PY_SUPER_NAME if family == "python" else _SUPER_NAME).finditer(names)} - {match.group(1), "object"}
+        yield match.group(1), header, re.sub(r"\([^()]*\)", "", names)
+
+
+def _supers(masked, lang):
+    """Class name -> the simple names of the types it extends or implements, read from its header."""
+    family = FAMILY.get(lang, lang)
+    if family not in ("jvm", "python", "js"):
+        return {}
+    found = {}
+    for name, _, names in class_headers(masked, lang):
+        supers = {m.group(1) for m in (_PY_SUPER_NAME if family == "python" else _SUPER_NAME).finditer(names)} - {name, "object"}
         supers -= {"extends", "implements", "by"}
         if supers:
-            found.setdefault(match.group(1), []).extend(sorted(supers))
+            found.setdefault(name, []).extend(sorted(supers))
     return found
 
 
@@ -1488,7 +1494,7 @@ def _is_started_in(folder, root):
     if (root, folder) not in held:
         here = Path(root, *folder)
         # By the name of a module that imports the same name itself a library is meant: ``from celery import Celery`` in ``celery.py``.
-        beside = [name for name in _only_there(here, root) if not (here / f"{name}.py").is_file() or name not in _tops_brought(here / f"{name}.py", name)]
+        beside = [name for name in _only_there(here, root) if not (here / f"{name}.py").is_file() or name not in _tops_brought(here / f"{name}.py", re.escape(name))]
         below = [str(each) for each in S.list_files(root) if beside and str(each).endswith(".py") and str(each).startswith(f"{here}{os.sep}")]
         either = "|".join(map(re.escape, beside))
         held[root, folder] = any(
@@ -3349,12 +3355,8 @@ def _java_members(site):
 
 
 def _java_found(site):
-    """The members that _java_members gives for the use [site], or else its file's imports, within the call's time for that; None
-    once that is spent."""
-    def found():
-        rows = _java_members(site)[0]
-        return rows if rows or site["use"][3] else [row for each in _of_the_imports(site)[1] for row in each or ()]
-    return _on_chain_time(found)
+    """The members that _java_members gives for the use [site], within the call's time for that; None once that is spent."""
+    return _on_chain_time(lambda: _java_members(site)[0])
 
 
 def _java_receivers(site, steps):

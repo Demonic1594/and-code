@@ -99,7 +99,6 @@ import functools
 import hashlib
 import importlib.util
 import json
-import marshal
 import os
 import re
 import shutil
@@ -4285,59 +4284,19 @@ HANDLERS = {
 
 
 def _load_module(file_name, module_name):
-    """A helper module from beside this script, or None when it is not there."""
+    """
+    A helper module from beside this script, or None when it is not there. Python keeps its compiled code
+    (some ten thousand lines a new server need not compile again) in __pycache__ beside it, never in a cache
+    folder: Python runs what it finds there, so it belongs where only what may replace the scripts can
+    write. The app empties that folder whenever it installs the scripts.
+    """
     module_path = Path(__file__).with_name(file_name)
     if not module_path.is_file():
         return None
     spec = importlib.util.spec_from_file_location(module_name, module_path)
     module = importlib.util.module_from_spec(spec)
-    _exec_cached(spec, module)
+    spec.loader.exec_module(module)
     return module
-
-
-# The helper modules' compiled code is kept here and not beside the scripts: no __pycache__ in /usr/local/bin (or
-# in the app's assets under test). An entry is keyed by the source's path, time and size and by the Python that
-# compiled it, so an update of the app compiles them again. Without it every new server compiled some ten
-# thousand lines before its first answer. Nothing is written when bytecode is off (python3 -B, as under test).
-PYCACHE_DIR = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "and-code", "pycache")
-
-
-def _cached_code(path):
-    """The code object of the source at [path], from PYCACHE_DIR when an entry fits, else compiled (and kept)."""
-    info = os.stat(path)
-    key = hashlib.sha256(f"{path}\0{info.st_mtime_ns}\0{info.st_size}".encode("utf-8", "surrogateescape")).hexdigest()
-    entry = os.path.join(PYCACHE_DIR, f"{key[:32]}.{sys.implementation.cache_tag}.bin")
-    magic = importlib.util.MAGIC_NUMBER
-    try:
-        with open(entry, "rb") as handle:
-            if handle.read(len(magic)) == magic:
-                return marshal.load(handle)
-    except (OSError, EOFError, ValueError, TypeError):
-        pass
-    with open(path, "rb") as handle:
-        code = compile(handle.read(), path, "exec", dont_inherit=True)
-    if not sys.dont_write_bytecode:
-        try:
-            os.makedirs(PYCACHE_DIR, mode=0o700, exist_ok=True)
-            temp = f"{entry}.{os.getpid()}.{threading.get_ident()}.tmp"
-            with open(temp, "wb") as handle:
-                handle.write(magic)
-                marshal.dump(code, handle)
-            os.replace(temp, entry)
-        except OSError:
-            pass
-    return code
-
-
-def _exec_cached(spec, module):
-    """Runs [module] from [spec] with its code from _cached_code; as the loader would where that cannot be read."""
-    try:
-        code = _cached_code(spec.origin)
-    except OSError:
-        spec.loader.exec_module(module)
-        return
-    exec(code, module.__dict__)  # noqa: S102 - the helper module beside this script, as exec_module runs it
-
 
 
 def _load_syntax():
@@ -4359,6 +4318,7 @@ GREP = _load_module("andcode-files-grep.py", "andcode_files_grep")
 # What of a source file is text and what is code, strings with expressions in them included (no tools of its own).
 TEXT = _load_module("andcode-files-text.py", "andcode_files_text")
 PACKAGES = _load_module("andcode-files-packages.py", "andcode_files_packages")
+BASES = _load_module("andcode-files-bases.py", "andcode_files_bases")
 
 # Syntax trees (no tools of its own): None without the file, and no language read by tree where the guest's
 # Python lacks tree-sitter or a grammar. Every such language answers by line pattern, as it always did.
@@ -4800,7 +4760,7 @@ def _load_profile_tools():
         return None
     spec = importlib.util.spec_from_file_location("andcode_files_profile", module_path)
     module = importlib.util.module_from_spec(spec)
-    _exec_cached(spec, module)
+    spec.loader.exec_module(module)
     tools, handlers = module.register(globals())
     TOOLS.extend(tools)
     HANDLERS.update(handlers)
