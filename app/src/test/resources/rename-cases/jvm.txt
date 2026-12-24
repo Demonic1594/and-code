@@ -2057,9 +2057,24 @@ class Use {
         run();
     }
 }
-???? asks about
-near/Use.java:3
-near/Use.java:7
+++++ far/Top.java
+package far;
+
+public class Top {
+    public static class Kit {
+        public static void zzNew() {}
+    }
+}
+++++ near/Use.java
+package near;
+
+import static far.Low.Tool.zzNew;
+
+class Use {
+    void go() {
+        zzNew();
+    }
+}
 
 #### Java: a class inherits a static method two classes up, and another file imports the same name of a stranger
 $ {"file": "far/Top.java", "symbol": "Top.run", "line": 4}

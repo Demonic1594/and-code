@@ -16,7 +16,7 @@ import builtins
 import os
 import re
 
-EXACT, LIKELY, UNSURE = 3, 2, 1
+EXACT, LIKELY, UNSURE, OTHER = 3, 2, 1, 0
 MAX_STEPS = 8  # names that stand for another, one after another, are followed no further
 MAX_HEAD = 12_000  # characters of a class's header, as the call graph reads it
 MAX_CALLED = 40  # other names that a class goes by in the project
@@ -175,14 +175,16 @@ class Bases:
         return said
 
     def named(self, path, words, scope=""):
-        """[(class, how sure)] that [words] are in the class [scope] of the file [path], or that class of it which a name and its line say."""
+        """[(class, how sure)] that [words] are in the class or the function [scope] of the file [path], or that class of it which a name and
+        its line say; [(None, OTHER)] where they are known and none of the project's."""
         key = path, words, scope
         if key not in self._named:
             if isinstance(words[-1], int):
                 own = [each for each in self.model_of(path)["syms"] if each["n"] == words[0] and self._is_class(each) and each["s"] <= words[-1] <= each["e"]]
                 self._named[key] = [(self._node(path, each), EXACT) for each in own[-1:]]
             else:
-                self._named[key] = self.meant(self.graph.Node(path, {"n": "", "k": "class", "s": 0, "e": 0, "sc": scope}, self.graph._language(path)), words)[0]  # skipcq: PYL-W0212
+                found, ours = self.meant(self.graph.Node(path, {"n": "", "k": "class", "s": 0, "e": 0, "sc": scope}, self.graph._language(path)), words)  # skipcq: PYL-W0212
+                self._named[key] = found or ([] if ours else [(None, OTHER)])
         return self._named[key]
 
     def called(self, full):
@@ -222,11 +224,38 @@ class Bases:
         return [each for each in self.classes(full.rpartition(".")[2], "jvm") if each.key != but and f"{self._package(each.path)}.{each.label}".lstrip(".") == full]
 
     def _jvm(self, node, words, steps):
-        found, sure = self._by_an_import(node, words) or self._beside(node, words) or self._by_a_wildcard(node, words) or self._by_the_name(node, words)
+        reads = (self._around, self._by_an_import, self._beside, self._by_a_wildcard, self._by_the_name)
+        found, sure = next(filter(None, (read(node, words) for read in reads)))
         return self._through(found, sure, steps), False
 
+    def _around(self, node, words):
+        """(the classes that [words] are in those around the class [node], or in what they stand on, how sure), the innermost first; None
+        where they have none."""
+        around = node.scope.split(".") if node.scope else []
+        for size in range(len(around), 0, -1):
+            label = ".".join(around[:size])
+            own = self._in_file(node.path, ".".join([label, *words]), node.key)
+            found = (own, EXACT) if own else next(filter(None, (self._handed_down(each, words, node.key) for each in self._in_file(node.path, label))), None)
+            if found:
+                return found
+        return None
+
+    def _handed_down(self, outer, words, but):
+        """The same by what the class [outer] stands on: ``new Builder()`` in a ``class Report extends Base`` is a ``Base.Builder``."""
+        seen, todo, found = {outer.key}, [(outer, EXACT)], []
+        while todo:
+            each, sure = todo.pop()
+            for above, level in self.of(each)[0].values():
+                if above.key in seen or above.lang == "kotlin" and above.kind == "interface":
+                    continue
+                seen.add(above.key)
+                own = self._in_file(above.path, ".".join([above.label, *words]), but)
+                found += [(inner, min(sure, level)) for inner in own]
+                todo += [] if own else [(above, min(sure, level))]
+        return ([inner for inner, _ in found], found[0][1] if len(found) == 1 else UNSURE) if found else None
+
     def _by_an_import(self, node, words):
-        """(the classes that [words] are by an import of the first of them, how sure), None where there is no such import."""
+        """The same by an import of the first of [words], and none where that is no class of the project; None where there is no such import."""
         brought = [fq for fq, alias, wildcard in self.model_of(node.path).get("imp", []) if not wildcard and (alias or fq.rpartition(".")[2]) == words[0]]
         found = [each for fq in brought for each in self._whole(".".join([fq, *words[1:]]), node.key)]
         if not brought or found:
@@ -234,14 +263,10 @@ class Bases:
         return [each for fq in brought for each in self._inherited(fq, words[1:], node)], UNSURE
 
     def _beside(self, node, words):
-        """The same by the classes around the class [node], its file and its package, whichever has it first."""
-        around, package = node.scope.split(".") if node.scope else [], self._package(node.path)
-        for size in range(len(around), -1, -1):
-            label = ".".join([*around[:size], *words])
-            found = self._in_file(node.path, label, node.key) or self._whole(f"{package}.{label}".lstrip("."), node.key)
-            if found:
-                return found, EXACT
-        return None
+        """The same by the file of the class [node], or by its package."""
+        label = ".".join(words)
+        found = self._in_file(node.path, label, node.key) or self._whole(f"{self._package(node.path)}.{label}".lstrip("."), node.key)
+        return (found, EXACT) if found else None
 
     def _by_a_wildcard(self, node, words):
         """The same by what the file imports all of."""
@@ -293,9 +318,12 @@ class Bases:
         return self._either(ways) if ways else ([], self._is_a_value(path, words[0], python))
 
     def _its_own(self, path, words, node, steps):
-        """The way that [words] are a class of the file [path] itself, in the class around [node] first, as a list."""
+        """The way that [words] are a class of the file [path] itself, in the class around [node] first, as a list; what is in a function
+        does not see what the class around that has."""
         around, but = (node.scope.split(".") if node.scope else [], node.key) if node is not None else ([], None)
         for size in range(len(around), -1, -1):
+            if 0 < size < len(around) and self._in_file(path, ".".join(around[:size])):
+                continue
             found = self._in_file(path, ".".join([*around[:size], *words]), but)
             if found:
                 return [(self._through(found, EXACT, steps), True)]
@@ -347,7 +375,8 @@ class Bases:
             whole = module + "".join(("" if at == 0 and module.endswith(".") else ".") + name for at, name in enumerate(names[:size]))
             files = self._files_of(whole, path)
             if files:
-                return self._either([self._bound(each, tuple(names[size:]), None, steps) for each in files])
+                ways = [self._bound(each, tuple(names[size:]), None, steps) for each in files]
+                return self._either([way for way in ways if way[0]] or ways)  # one that has none of the name is not the file that is meant
         return [], module.startswith(".")
 
     def _files_of(self, module, path):
@@ -378,7 +407,8 @@ class Bases:
             return [], spec.startswith(".")
         if names[:1] == ["*"]:
             names = names[1:]
-        return self._either([self._js_gives(each, names, steps) for each in files]) if names else ([], True)
+        ways = [self._js_gives(each, names, steps) for each in files] if names else []
+        return self._either([way for way in ways if way[0]] or ways) if ways else ([], True)
 
     def _js_files(self, spec, path):
         """The files of the project that [spec] is to the file [path]."""
@@ -453,6 +483,17 @@ class Bases:
                 for name, _ in here:
                     self._where[name].setdefault(path, {})[number] = text
 
+    def lines_with(self, name):
+        """{path: {line: its text}} of the lines of the project with [name]."""
+        self._look_for([name])
+        return self._where[name]
+
+    def at(self, path, number):
+        """(the innermost class around line [number] of the file [path], None for none; whether the line stands right in it, in no function)."""
+        around = [each for each in self.model_of(path).get("syms", ()) if each["s"] <= number <= (each["e"] or 0)]
+        inner = max(filter(self._is_class, around), key=lambda each: each["s"], default=None)
+        return (self._node(path, inner), inner is max(around, key=lambda each: each["s"])) if inner else (None, False)
+
     def _called(self, names):
         """The [names] with those that a file of the project gives the same class for itself or for others."""
         found, todo = set(names), sorted(names)
@@ -461,20 +502,28 @@ class Bases:
             self._look_for(todo)
             for name in todo:
                 for path, lines in self._where[name].items():
-                    for text in lines.values():
+                    for number, text in lines.items():
                         if _GIVES_A_NAME.search(text):
-                            new |= self._other_names(path, text, re.escape(name))
+                            new |= {each for each in self._other_names(path, text, re.escape(name)) if self._goes_by_it(path, number, text, each)}
             todo = sorted(new - found)[: max(0, MAX_CALLED - len(found))]
             if not todo:
                 break
             found.update(todo)
         return found
 
+    def _goes_by_it(self, path, number, text, name):
+        """Whether a class may stand on what line [number] of the file [path] with the [text] calls [name]: what a function of Python calls
+        so for itself, ``cls = Report``, is only for one in it."""
+        if not text[:1].isspace() or self.graph._language(path) != "python" or re.search(rf"^\s*class\s[^\n]*\b{re.escape(name)}\b", self._text(path), re.MULTILINE):  # skipcq: PYL-W0212
+            return True
+        around = self.graph._enclosing(self.model_of(path), number)  # skipcq: PYL-W0212
+        return around is None or around["k"] in self.graph.CLASS_KINDS
+
     def _other_names(self, path, text, name):
         """What the line [text] of the file [path] calls the class [name] besides."""
         said = set(re.findall(rf"(?<![\w$]){name}\s+as\s+([\w$]+)", text))
         said.update(re.findall(rf"^\s*(?:(?:export|public|internal|private)\s+)*(?:(?:const|let|var|type|typealias)\s+)?([\w$]+)\s*(?:<[^=]*>)?\s*(?::[^=]+)?=\s*(?:[\w$]+\s*\.\s*)*{name}(?![\w$(.])", text))
-        if "default" in said or re.search(rf"\bexport\s+default\b.*(?<![\w$]){name}\b|\bmodule\.exports\s*=\s*{name}\b|\bexport\s*=\s*{name}\b", text):
+        if self.graph._family(self.graph._language(path)) == "js" and ("default" in said or re.search(rf"\bexport\s+default\b.*(?<![\w$]){name}\b|\bmodule\.exports\s*=\s*{name}\b|\bexport\s*=\s*{name}\b", text)):  # skipcq: PYL-W0212
             said |= self._by_default(path)
         return said - {"default", "exports"}
 
