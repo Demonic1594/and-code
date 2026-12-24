@@ -1,13 +1,16 @@
 package com.yugahashimoto.andcode.feature.workspace
 
+import com.yugahashimoto.andcode.runtime.local.GuestFiles
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -62,7 +65,11 @@ internal object FolderArchive {
                         // Opened before the entry is started, so an unreadable file leaves no
                         // empty entry behind that a restore would take for its content.
                         val input =
-                            if (attributes.isRegularFile) runCatching { Files.newInputStream(file) }.getOrNull() else null
+                            if (attributes.isRegularFile) {
+                                runCatching { Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS) }.getOrNull()
+                            } else {
+                                null
+                            }
                         if (input == null) {
                             skipped++
                         } else {
@@ -115,7 +122,7 @@ internal object FolderArchive {
         return runCatching {
             if (unpack(input, target, checkActive, minFreeBytes) == 0) throw IOException("Not a ZIP file, or an empty one")
             target
-        }.onFailure { target.deleteRecursively() }.getOrThrow()
+        }.onFailure { GuestFiles.deleteTree(parent, target.name) }.getOrThrow()
     }
 
     /** Writes the entries of [input] into [target] and returns how many there were. */
@@ -166,10 +173,11 @@ internal object FolderArchive {
         makeDirectory(folder, target, minFreeBytes)
         // The import goes into a folder it just made, so a file already there came from an earlier
         // entry with the same path, such as `a\b.txt` after `a/b.txt`; writing would truncate it.
-        if (Files.exists(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        if (Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             throw IOException("Two entries name ${file.name}")
         }
-        file.outputStream().use { output ->
+        // CREATE_NEW refuses a link put there since, rather than writing where it points.
+        Files.newOutputStream(file.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { output ->
             copy(input, output, Long.MAX_VALUE) {
                 checkActive()
                 if (folder.usableSpace < minFreeBytes) throw IOException("Not enough space")
@@ -191,7 +199,7 @@ internal object FolderArchive {
         val folder =
             generateSequence(1) { it + 1 }
                 .map { File(parent, if (it == 1) base else "$base-$it") }
-                .first { !Files.exists(it.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS) }
+                .first { !Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
         if (!folder.mkdir()) throw IOException("Cannot create a folder here")
         return folder
     }

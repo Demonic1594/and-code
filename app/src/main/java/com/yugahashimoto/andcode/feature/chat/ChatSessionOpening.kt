@@ -121,6 +121,9 @@ internal fun ChatUiState.startingNewChat(): ChatUiState =
     copy(
         chatGeneration = chatGeneration + 1,
         draftSystemPrompt = null,
+        // Words handed back to the composer of the chat being left are that chat's, not the new one's.
+        editDraft = null,
+        editDraftJoinsInput = false,
         sessionId = null,
         sessionTitle = "",
         sessionUsage = null,

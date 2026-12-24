@@ -349,12 +349,61 @@ class ChatViewModelStaleSessionTest {
             assertEquals(listOf("Second chat"), viewModel.uiState.value.messages.map { it.text })
         }
 
+    @Test
+    fun `the idle that ends a compaction does not end the turn its prompt starts`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            backend.messagesBySession["s1"] = listOf(assistantMessage("s1", "a1", "Long chat", contextTokens = 5_000L))
+            backend.reportedUsage["s1"] = ContextUsage(usedTokens = 95_000L, windowTokens = 100_000L)
+            val compactGate = CompletableDeferred<Unit>()
+            backend.summarizeGate = compactGate
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+            viewModel.openSession("s1", "Long")
+            advanceUntilIdle()
+
+            viewModel.sendMessage("next prompt")
+            runCurrent()
+            backend.events.emit(OpenCodeEvent.SessionIdle("s1"))
+            runCurrent()
+
+            assertEquals(true, viewModel.uiState.value.isRunning)
+
+            compactGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(listOf("summarize:s1::", "send:s1:next prompt"), backend.operations)
+        }
+
+    @Test
+    fun `an agent that compacts on its own is neither compacted nor asked about`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend().apply { agent = LocalAgent.CLAUDE_CODE }
+            backend.messagesBySession["s1"] = listOf(assistantMessage("s1", "a1", "Long chat", contextTokens = 5_000L))
+            backend.reportedUsage["s1"] = ContextUsage(usedTokens = 95_000L, windowTokens = 100_000L)
+            var mode = CompactionMode.ASK
+            val viewModel = ChatViewModel(backend, compactionPolicy = { CompactionPolicy(mode) })
+            advanceUntilIdle()
+            viewModel.openSession("s1", "Long")
+            advanceUntilIdle()
+
+            viewModel.sendMessage("first")
+            advanceUntilIdle()
+            assertEquals(null, viewModel.uiState.value.compactionQuestion)
+
+            mode = CompactionMode.AUTOMATIC
+            viewModel.sendMessage("second")
+            advanceUntilIdle()
+
+            assertEquals(listOf("send:s1:first", "send:s1:second"), backend.operations)
+        }
+
     private class FakeBackend : RuntimeTarget {
         override val id: String = "fake-stale"
         override val displayName: String = "Fake stale"
         override val kind: BackendKind = BackendKind.LOCAL
         override val type: RuntimeType = RuntimeType.LOCAL
-        override val agent: LocalAgent? = null
+        override var agent: LocalAgent? = null
         override val capabilities: RuntimeCapabilities = RuntimeCapabilities(editMessages = true)
         override val state: StateFlow<RuntimeState> =
             MutableStateFlow<RuntimeState>(RuntimeState.Connected("test")).asStateFlow()

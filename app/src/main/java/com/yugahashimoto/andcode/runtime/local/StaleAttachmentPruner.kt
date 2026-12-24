@@ -17,7 +17,9 @@ import java.nio.file.attribute.BasicFileAttributes
  * and Codex they piled up for good. Files older than [MAX_AGE_MS] have long been read by the agent
  * that was sent them, so they are deleted; empty folders left behind go too.
  *
- * Symbolic links are never followed, so nothing outside an attachment folder can be touched.
+ * Symbolic links are never followed, so nothing outside an attachment folder can be touched. The
+ * workspace is the guest's, so files go through [GuestFiles], which a link put in the way of a delete
+ * cannot redirect.
  */
 internal object StaleAttachmentPruner {
     const val MAX_AGE_MS: Long = 30L * 24 * 60 * 60 * 1000
@@ -34,7 +36,7 @@ internal object StaleAttachmentPruner {
     ): Int {
         if (!workspaceRoot.isDirectory) return 0
         val cutoff = nowMs - maxAgeMs
-        return attachmentDirectories(workspaceRoot.toPath()).sumOf { pruneDirectory(it, cutoff) }
+        return attachmentDirectories(workspaceRoot.toPath()).sumOf { pruneDirectory(workspaceRoot, it, cutoff) }
     }
 
     private fun attachmentDirectories(root: Path): List<Path> {
@@ -78,10 +80,12 @@ internal object StaleAttachmentPruner {
     }
 
     private fun pruneDirectory(
+        workspaceRoot: File,
         attachmentDirectory: Path,
         cutoff: Long,
     ): Int {
         var deleted = 0
+        val root = workspaceRoot.toPath()
         Files.walkFileTree(
             attachmentDirectory,
             object : SimpleFileVisitor<Path>() {
@@ -89,7 +93,11 @@ internal object StaleAttachmentPruner {
                     file: Path,
                     attrs: BasicFileAttributes,
                 ): FileVisitResult {
-                    if (attrs.lastModifiedTime().toMillis() < cutoff && runCatching { Files.delete(file) }.isSuccess) {
+                    if (attrs.lastModifiedTime().toMillis() < cutoff &&
+                        runCatching {
+                            GuestFiles.delete(workspaceRoot, root.relativize(file).toString())
+                        }.getOrDefault(false)
+                    ) {
                         deleted++
                     }
                     return FileVisitResult.CONTINUE
@@ -100,7 +108,7 @@ internal object StaleAttachmentPruner {
                     exc: IOException?,
                 ): FileVisitResult {
                     if (dir != attachmentDirectory) {
-                        runCatching { Files.newDirectoryStream(dir).use { if (!it.iterator().hasNext()) Files.delete(dir) } }
+                        runCatching { GuestFiles.deleteEmptyFolder(workspaceRoot, root.relativize(dir).toString()) }
                     }
                     return FileVisitResult.CONTINUE
                 }
