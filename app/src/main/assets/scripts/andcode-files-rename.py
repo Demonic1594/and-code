@@ -2283,8 +2283,7 @@ class _Rename:
         self._read_whole = {}  # the path of a file with such a class -> its _File
         self._asked_in = {}  # the path of a file -> see _asked_classes
         self._aboves = {}  # the key of a class -> those of itself and of every one it stands on
-        self._several = None  # see _with_several_bases
-        self._belows = {}  # the key of a class -> those of itself and of every one below it
+        self._belows = {}  # the key of a class -> every one below it
         self._bodies = {}  # see _body_of
         self._imported = {}  # see _named_in_an_import
         self._ours = {}  # see _is_ours
@@ -3588,28 +3587,20 @@ class _Rename:
         """Whether an object may be of both classes: one stands on the other, or a third on both."""
         if one.key in self._it_and_above(other) or other.key in self._it_and_above(one):
             return True
-        if self.kin == "python":
-            return any(one.key in each and other.key in each for each in self._with_several_bases())
-        for node in (one, other):
-            if node.key not in self._belows:
-                self._belows[node.key] = {node.key, *(each.key for each in self.family.below_of(node))}
-        return not self._belows[one.key].isdisjoint(self._belows[other.key])
+        known = one if one.key in self._belows else other if other.key in self._belows else min(one, other, key=self._times_named)
+        if known.key not in self._belows:
+            self._belows[known.key] = self.family.below_of(known)
+        return any((other if known is one else one).key in self._it_and_above(each) for each in self._belows[known.key])
+
+    def _times_named(self, node):
+        """On how many lines of the project the name of the class [node] stands: what is below it is found by going through those."""
+        return sum(map(len, self.family.bases.lines_with(node.name).values()))
 
     def _it_and_above(self, node):
         """The keys of the class [node] and of those of the project that it stands on."""
         if node.key not in self._aboves:
             self._aboves[node.key] = {node.key, *(up.key for up, _ in self.family.above(node)[0])}
         return self._aboves[node.key]
-
-    def _with_several_bases(self):
-        """[_it_and_above] of each class of Python that stands on more than one of the project's: only such a one can be of two that have
-        nothing to do with each other. All are looked for at once, which is far less than what stands on each class there is."""
-        if self._several is None:
-            bases, header = self.family.bases, re.compile(r"\s*class\s+\w+\s*(?:\[.*\]\s*)?\((?:[^)]*,|[^)]*$)")
-            found = [(path, number) for path, lines in bases.lines_with("class").items() if path.endswith((".py", ".pyi")) for number, text in lines.items() if header.match(text)]
-            nodes = [node for node, _ in (bases.at(*each) for each in found) if node is not None]
-            self._several = [each for each in map(self._it_and_above, nodes) if len(each) > 2]
-        return self._several
 
     def _called_like_its_class(self, file, name):
         """The verdict on a value whose scope says nothing of it, by the class that all others called [name] in the file
