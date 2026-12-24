@@ -219,6 +219,7 @@ class FilesAccessScriptTest {
                 },
                 { lend(theirObjects) },
                 { lend("\"$theirObjects\"") },
+                { lend("# ".padEnd(1_100_000, 'x') + "\n$theirObjects") },
                 {
                     val between = File(project, "between/info").apply { mkdirs() }
                     File(between, "alternates").writeText("$theirObjects\n")
@@ -297,7 +298,7 @@ class FilesAccessScriptTest {
     fun `AndCode's own folder in the workspace is neither searched nor listed, nor reached by a link`() {
         val own = File(project, ".and-code/bridge").apply { mkdirs() }
         File(own, SECRET_FILE).writeText(SECRET_TEXT)
-        Files.createSymbolicLink(File(project, LINKED).toPath(), File(own, SECRET_FILE).toPath())
+        Files.createSymbolicLink(File(project, LINKED_FILE).toPath(), File(own, SECRET_FILE).toPath())
         git("init", "-q")
         val calls =
             listOf(
@@ -309,7 +310,7 @@ class FilesAccessScriptTest {
                 call(READ_SYMBOL, "name" to SECRET),
                 call(GIT_DIFF),
                 call(CHECK, CHANGED to true),
-                call(READ_SLICES, SLICES to JSONArray(listOf(LINKED))),
+                call(READ_SLICES, SLICES to JSONArray(listOf(LINKED_FILE))),
                 call(READ_SLICES, SLICES to JSONArray(listOf(".and-code/bridge/secret.py"))),
             )
 
@@ -462,6 +463,7 @@ class FilesAccessScriptTest {
         const val GIT_DIFF = "files_git_diff"
         const val INSIDE = "inside"
         const val LINKED = "linked"
+        const val LINKED_FILE = "linked.py"
         const val PACKAGE = "package.json"
         const val PATTERN = "pattern"
         const val READ_SYMBOL = "files_read_symbol"
