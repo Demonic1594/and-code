@@ -460,6 +460,20 @@ _CHOOSES_BY_CLASS = {
 _BLOCKS_OF_A_VALUE = ("apply", "run", "with")
 
 
+# What gives code of Kotlin another ``this``: ``fun <T : Holder> T.run()``, ``val Holder.size``, ``val run: Holder.() -> Int = {``.
+_KOTLIN_ON = re.compile(r"\b(?:fun|va[lr])\s+(?:<([^()=]*)>\s*)?((?:[\w$]+\.)*[\w$]+)(?:<[^()=]*>)?\??\.(?:[\w$]+|`[^`\n]+`)\s*(?:[(:=]|$)")
+_KOTLIN_BLOCK_ON = re.compile(r"\bva[lr]\s+\w+\s*:\s*\(*\s*(?:suspend\s+)?((?:[\w$]+\.)*[\w$]+)(?:<[^()=]*>)?\??\s*\.\s*\([^()]*\)\s*->")
+
+
+def _runs_its_code_on(head):
+    """The names of the class that the declaration with the line [head] of Kotlin runs its own code on, None for none."""
+    found = _KOTLIN_ON.search(head) or _KOTLIN_BLOCK_ON.search(head)
+    if found is None:
+        return None
+    bound = re.search(rf"\b{re.escape(found.group(found.lastindex))}\s*:\s*([\w$.]+)", found.group(1) or "") if found.re is _KOTLIN_ON else None
+    return _words_of(bound.group(1) if bound else found.group(found.lastindex))
+
+
 def _asked_classes(file):
     """[(a value, the names of a class, where it is)] of each place of the [file] that asks whether the one is of the other."""
     code, found = file.masked, []
@@ -1851,6 +1865,17 @@ class _File:
             made = re.search(r"\bnew\s+(?:[\w$]+\s*\.\s*)*([\w$]+)\s*(?:<[^()]*>)?\s*$", before[: max(at, 0)])
             if made:
                 yield made.group(1), offset
+
+    def heads_around(self, offset):
+        """The lines that the place [offset] stands in, by how far each of them is set in, from its own one on."""
+        number, least = bisect.bisect_right(self.starts, offset), None
+        while number > 0 and least != 0:
+            line = self.masked[self.starts[number - 1] : self.starts[number]].rstrip("\n")
+            deep = len(line) - len(line.lstrip())
+            if line.strip() and (least is None or deep < least):
+                yield line
+                least = deep + 1 if line.lstrip().startswith((")", "}")) else deep  # what ``) {`` goes on from is set in as far
+            number -= 1
 
     def blocks_around(self, offset):
         """(the function, what stands before its name, what it is given in brackets) for each block of Kotlin that the place [offset]
@@ -3689,7 +3714,7 @@ class _Rename:
         at = site["offset"] if "offset" in site else file.offset(site["line"], site["at"])
         said = self._values_of[file.path].of(name, at, file.offset(around.line, 0) if around is not None else 0, lambda stands: self._one_has(file, stands, name))
         if said is None:
-            nearer = file.lang == "kotlin" and (self._extended_has(file, caller, name) or self._a_block_has(file, name, at))
+            nearer = file.lang == "kotlin" and (self._extended_has(file, at, name) or self._a_block_has(file, name, at))
             return {(), _PERHAPS} if nearer else self._declared_around(file, name, caller)
         found = set()
         for words in said:
@@ -3715,11 +3740,10 @@ class _Rename:
                 return True
         return False
 
-    def _extended_has(self, file, caller, name):
-        """Whether what the function of Kotlin [caller] is for may have a value [name] of its own: ``fun Holder.run() = log.go()``."""
-        written = " ".join(file.lines[max(0, caller.line - 1) : caller.line + 3]) if caller.kind != "file" else ""
-        on = re.search(rf"\b(?:fun|va[lr])\s+(?:<[^()=]*>\s*)?((?:[\w$]+\.)*[\w$]+)(?:<[^()=]*>)?\??\.`?{re.escape(caller.name)}\b", written)
-        return on is not None and self._one_has(file, [_words_of(on.group(1))], name)
+    def _extended_has(self, file, at, name):
+        """Whether a declaration of Kotlin around the place [at] runs its code on something that may have a value [name]: ``fun Holder.run() = log.go()``."""
+        on = [words for words in map(_runs_its_code_on, file.heads_around(at)) if words]
+        return bool(on) and self._one_has(file, on, name)
 
     def _any_has(self, name):
         """Whether a class of the project has a value [name] at all."""

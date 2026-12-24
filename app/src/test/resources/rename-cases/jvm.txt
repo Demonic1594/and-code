@@ -3671,3 +3671,65 @@ class App(private val item: Draft) {
 }
 ???? asks about
 app/App.kt:6
+#### Kotlin: a property of an extension, and one of what a type is bound to
+$ {"file": "lib/Core.kt", "symbol": "Session.save", "line": 4}
+---- lib/Core.kt
+package lib
+
+class Session {
+    fun save(x: Int) = x
+}
+
+class Draft {
+    fun save(x: Int) = x
+}
+
+open class HasSession {
+    val item = Session()
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+val item = Draft()
+
+val HasSession.size: Int
+    get() = item.save(1)
+
+fun <T : HasSession> T.run(): Int =
+    item.save(2)
+
+fun other() = item.save(3)
+???? asks about
+app/App.kt:8
+app/App.kt:11
+
+#### Kotlin: a function kept in a value that runs on something else
+$ {"file": "lib/Core.kt", "symbol": "Session.save", "line": 4}
+---- lib/Core.kt
+package lib
+
+class Session {
+    fun save(x: Int) = x
+}
+
+class Draft {
+    fun save(x: Int) = x
+}
+
+open class HasSession {
+    val item = Session()
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+val item = Draft()
+
+val run: HasSession.() -> Int = { item.save(1) }
+
+val other: String.() -> Int = { item.save(2) }
+???? asks about
+app/App.kt:7
