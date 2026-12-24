@@ -528,7 +528,7 @@ def _the_file(file_arg, root=None):
     if (target is None or not target.is_file()) and root is not None and not os.path.isabs(given):
         under = Path(root, given)
         if under.is_file():
-            return S._resolve(under)
+            return S._resolve(under)  # skipcq: PYL-W0212
     if target is None or not target.is_file():
         raise S.ToolError("file must be a file")
     return target

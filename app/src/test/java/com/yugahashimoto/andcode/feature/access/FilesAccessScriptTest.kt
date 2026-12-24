@@ -28,6 +28,8 @@ class FilesAccessScriptTest {
     private val project by lazy { File(root, "project").apply { mkdirs() } }
     private val other by lazy { File(root, "other").apply { mkdirs() } }
     private val secretFile by lazy { "${other.path}/secret.py" }
+    private val theirGit by lazy { "${other.path}/.git" }
+    private val treePath by lazy { "$root/tree" }
     private val rootfs by lazy { File(root, "rootfs").apply { mkdirs() } }
     private val asked = mutableListOf<Pair<List<AccessTarget>, String?>>()
     private var answer: AccessCheck = AccessCheck.Allowed
@@ -55,8 +57,8 @@ class FilesAccessScriptTest {
     @Before
     fun setUp() {
         assumeTrue("needs python3 and git", starts("python3", "-c", "pass") && starts("git", "--version"))
-        File(project, APP).writeText("def inside():\n    return 1\n")
-        File(other, "secret.py").writeText("def secret():\n    return 2\n")
+        File(project, APP).writeText(INSIDE_TEXT)
+        File(other, SECRET_FILE).writeText(SECRET_TEXT)
         File(other, "more.py").writeText("def more():\n    return 3\n")
     }
 
@@ -66,26 +68,26 @@ class FilesAccessScriptTest {
         val file = secretFile
         val calls =
             listOf(
-                call("files_project_map", "path" to other.path),
+                call(MAP, "path" to other.path),
                 call("files_outline", "path" to file),
                 call(SEARCH, PATTERN to SECRET, "path" to "../other"),
                 call("files_find", PATTERN to "*.py", "path" to other.path),
                 call(FIND_SYMBOL, "name" to SECRET, "path" to other.path),
                 call(FIND_SYMBOL, "name" to SECRET, "at" to "$file:1:5"),
                 call("files_find_references", "name" to SECRET, "file" to file),
-                call("files_check", "paths" to JSONArray(listOf(file))),
+                call(CHECK, "paths" to JSONArray(listOf(file))),
                 call("files_lint", "path" to other.path),
                 call("files_structural_search", PATTERN to SECRET, "language" to "python", "path" to other.path),
-                call("files_impact", SYMBOL to SECRET, "path" to other.path),
+                call(IMPACT, SYMBOL to SECRET, "path" to other.path),
                 call("files_callees", SYMBOL to SECRET, "file" to file),
                 call("files_call_path", "from" to SECRET, "to" to "more", "from_file" to file),
                 call("files_find_implementations", SYMBOL to SECRET, "path" to other.path),
                 call(READ_SYMBOL, "name" to SECRET, "file" to file),
                 call(READ_SLICES, SLICES to JSONArray(listOf("$file:1-2"))),
                 call(GIT_DIFF, "path" to other.path),
-                call("files_git_history", "path" to other.path),
+                call(HISTORY, "path" to other.path),
                 call("files_git_blame", "path" to file),
-                call("files_repo_profile", "path" to other.path),
+                call(PROFILE, "path" to other.path),
                 call("files_repo_note", "path" to other.path, "note" to "x"),
                 call("files_run_tests", "scope" to "files", "files" to JSONArray(listOf(file))),
             )
@@ -103,7 +105,7 @@ class FilesAccessScriptTest {
 
         val targets = listOf(AccessTarget(secretFile), AccessTarget("${other.path}/more.py"))
         assertEquals(listOf(targets to CHAT), asked)
-        assertTrue(reply, listOf(SECRET_LINE, "def more", "def inside").all { it in reply })
+        assertTrue(reply, listOf(SECRET_LINE, "def more", INSIDE_LINE).all { it in reply })
     }
 
     @Test
@@ -119,8 +121,8 @@ class FilesAccessScriptTest {
     fun `the project, its work trees and what its links lead to are read without asking`() {
         git("init", "-q")
         git("add", APP)
-        git("commit", "-qm", "first")
-        git("worktree", "add", "-q", "$root/tree")
+        git(COMMIT, "-qm", "first")
+        git(WORKTREE, "add", "-q", treePath)
         Files.createSymbolicLink(File(project, LINKED).toPath(), other.toPath())
         val sub = File(project, "sub").apply { mkdirs() }
 
@@ -128,7 +130,7 @@ class FilesAccessScriptTest {
             serve(
                 listOf(
                     call(SEARCH, PATTERN to INSIDE, "path" to ".."),
-                    call(SEARCH, PATTERN to INSIDE, "path" to "$root/tree"),
+                    call(SEARCH, PATTERN to INSIDE, "path" to treePath),
                     call(SEARCH, PATTERN to SECRET, "path" to "${project.path}/linked"),
                     // As the reply before wrote it.
                     call(READ_SLICES, SLICES to JSONArray(listOf(secretFile))),
@@ -137,7 +139,7 @@ class FilesAccessScriptTest {
             )
         val fromTree = serve(listOf(call(SEARCH, PATTERN to INSIDE, "path" to project.path)), File(root, "tree"))
 
-        (replies.take(2) + fromTree).forEach { assertTrue(it, "def inside" in it) }
+        (replies.take(2) + fromTree).forEach { assertTrue(it, INSIDE_LINE in it) }
         replies.drop(2).forEach { assertTrue(it, SECRET_LINE in it) }
         assertTrue(asked.toString(), asked.isEmpty())
     }
@@ -148,7 +150,7 @@ class FilesAccessScriptTest {
         git("init", "-q")
         Files.createSymbolicLink(File(project, LINKED).toPath(), File(other, "deep").apply { mkdirs() }.toPath())
         File(project, ".git/worktrees/fake").mkdirs()
-        File(project, ".git/worktrees/fake/gitdir").writeText("${other.path}/.git\n")
+        File(project, ".git/worktrees/fake/gitdir").writeText(theirGit)
 
         val replies =
             serve(
@@ -167,7 +169,7 @@ class FilesAccessScriptTest {
     fun `a git file that only points at a repository does not make it the project's`() {
         answer = AccessCheck.Pending(WAIT)
         git("init", "-q", directory = other)
-        File(project, ".git").writeText("gitdir: ${other.path}/.git\n")
+        File(project, DOT_GIT).writeText("gitdir: $theirGit\n")
 
         val slices = JSONArray(listOf(secretFile))
         val calls = listOf(call(SEARCH, PATTERN to SECRET, "path" to other.path), call(READ_SLICES, SLICES to slices))
@@ -181,38 +183,38 @@ class FilesAccessScriptTest {
         answer = AccessCheck.Pending(WAIT)
         git("init", "-q", directory = other)
         git("add", ".", directory = other)
-        git("commit", "-qm", "their first", directory = other)
-        val dotGit = File(project, ".git")
+        git(COMMIT, "-qm", THEIR_COMMIT, directory = other)
+        val dotGit = File(project, DOT_GIT)
         val calls =
             listOf(
-                call(GIT_DIFF, "commit" to "HEAD"),
+                call(GIT_DIFF, COMMIT to "HEAD"),
                 call(GIT_DIFF),
-                call("files_git_history"),
+                call(HISTORY),
                 call("files_git_blame", "path" to APP),
-                call("files_impact"),
-                call("files_check", "changed" to true),
+                call(IMPACT),
+                call(CHECK, CHANGED to true),
                 call("files_run_tests", "dry_run" to true),
-                call("files_repo_profile"),
+                call(PROFILE),
             )
-        val theirObjects = "${other.path}/.git/objects"
+        val theirObjects = "$theirGit/objects"
         val lend = { line: String ->
             git("init", "-q")
             File(dotGit, "objects/info/alternates").writeText("$line\n")
         }
         val forged =
             listOf(
-                { dotGit.writeText("gitdir: ${other.path}/.git\n") },
-                { Files.createSymbolicLink(dotGit.toPath(), File(other, ".git").toPath()) },
+                { dotGit.writeText("gitdir: $theirGit\n") },
+                { Files.createSymbolicLink(dotGit.toPath(), File(other, DOT_GIT).toPath()) },
                 {
                     git("init", "-q")
-                    File(dotGit, "commondir").writeText("${other.path}/.git\n")
+                    File(dotGit, "commondir").writeText(theirGit)
                 },
                 {
                     // A setting beside the pointer, where git itself does not look for it.
                     val made = File(project, "made").apply { mkdirs() }
                     File(made, "HEAD").writeText("ref: refs/heads/none\n")
-                    File(made, "commondir").writeText("${other.path}/.git\n")
-                    File(made, "config").writeText("[core]\n\tworktree = ${project.path}\n")
+                    File(made, "commondir").writeText(theirGit)
+                    File(made, CONFIG).writeText("[core]\n\tworktree = ${project.path}\n")
                     dotGit.writeText("gitdir: made\n")
                 },
                 { lend(theirObjects) },
@@ -228,7 +230,7 @@ class FilesAccessScriptTest {
             forge()
             val replies = serve(calls)
             replies.dropLast(1).forEach { reply -> assertTrue(reply, reply == WAIT || "outside the project" in reply) }
-            replies.forEach { assertFalse(it, SECRET_LINE in it || "their first" in it || "secret.py" in it) }
+            replies.forEach { assertFalse(it, SECRET_LINE in it || THEIR_COMMIT in it || SECRET_FILE in it) }
             if (Files.isSymbolicLink(dotGit.toPath())) dotGit.delete() else dotGit.deleteRecursively()
         }
     }
@@ -240,16 +242,16 @@ class FilesAccessScriptTest {
         val data = File(project, "data").apply { mkdirs() }
         listOf("objects", "refs").forEach { File(data, it).mkdirs() }
         File(data, "HEAD").writeText("ref: refs/heads/main\n")
-        File(data, "config").writeText("[core]\n\trepositoryformatversion = 0\n\tworktree = .\n\tfsmonitor = \"touch $ran; false\"\n")
-        File(data, APP).writeText("def inside():\n    return 1\n")
+        File(data, CONFIG).writeText("[core]\n\trepositoryformatversion = 0\n\tworktree = .\n\tfsmonitor = \"touch $ran; false\"\n")
+        File(data, APP).writeText(INSIDE_TEXT)
 
         val replies =
             serve(
-                listOf("files_project_map", GIT_DIFF, "files_git_history", "files_impact", "files_repo_profile")
-                    .map { call(it, "path" to data.path) } + call("files_check", "path" to data.path, "changed" to true),
+                listOf(MAP, GIT_DIFF, HISTORY, IMPACT, PROFILE)
+                    .map { call(it, "path" to data.path) } + call(CHECK, "path" to data.path, CHANGED to true),
             )
 
-        assertTrue(replies.first(), "def inside" in replies.first())
+        assertTrue(replies.first(), INSIDE_LINE in replies.first())
         assertFalse("a program ran", ran.exists())
     }
 
@@ -257,15 +259,15 @@ class FilesAccessScriptTest {
     fun `a submodule and a work tree of a bare repository are read by git without asking`() {
         git("init", "-q", directory = other)
         git("add", ".", directory = other)
-        git("commit", "-qm", "their first", directory = other)
+        git(COMMIT, "-qm", THEIR_COMMIT, directory = other)
         git("init", "-q")
         git("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", other.path, "module")
         git("clone", "-q", "--bare", other.path, "$root/bare.git")
-        git("worktree", "add", "-q", "$root/tree", directory = File(root, "bare.git"))
+        git(WORKTREE, "add", "-q", treePath, directory = File(root, "bare.git"))
 
         listOf(File(project, "module"), File(root, "tree")).forEach { place ->
-            val reply = serve(listOf(call("files_git_history")), directory = place).single()
-            assertTrue(reply, "their first" in reply)
+            val reply = serve(listOf(call(HISTORY)), directory = place).single()
+            assertTrue(reply, THEIR_COMMIT in reply)
         }
         assertTrue(asked.toString(), asked.isEmpty())
     }
@@ -279,8 +281,8 @@ class FilesAccessScriptTest {
         val replies =
             serve(
                 listOf(
-                    call("files_project_map", "path" to allowed.path),
-                    call("files_check", "path" to allowed.path),
+                    call(MAP, "path" to allowed.path),
+                    call(CHECK, "path" to allowed.path),
                     call(FIND_SYMBOL, "name" to SECRET, "path" to allowed.path),
                     call(READ_SYMBOL, "name" to SECRET, "path" to allowed.path),
                 ),
@@ -294,8 +296,8 @@ class FilesAccessScriptTest {
     @Test
     fun `AndCode's own folder in the workspace is neither searched nor listed, nor reached by a link`() {
         val own = File(project, ".and-code/bridge").apply { mkdirs() }
-        File(own, "secret.py").writeText("def secret():\n    return 2\n")
-        Files.createSymbolicLink(File(project, LINKED).toPath(), File(own, "secret.py").toPath())
+        File(own, SECRET_FILE).writeText(SECRET_TEXT)
+        Files.createSymbolicLink(File(project, LINKED).toPath(), File(own, SECRET_FILE).toPath())
         git("init", "-q")
         val calls =
             listOf(
@@ -306,7 +308,7 @@ class FilesAccessScriptTest {
                 call("files_find_references", "name" to SECRET),
                 call(READ_SYMBOL, "name" to SECRET),
                 call(GIT_DIFF),
-                call("files_check", "changed" to true),
+                call(CHECK, CHANGED to true),
                 call(READ_SLICES, SLICES to JSONArray(listOf(LINKED))),
                 call(READ_SLICES, SLICES to JSONArray(listOf(".and-code/bridge/secret.py"))),
             )
@@ -323,16 +325,16 @@ class FilesAccessScriptTest {
     fun `a folder's answer opens no more of its repository`() {
         val sub = File(other, "sub").apply { mkdirs() }
         File(sub, "part.py").writeText("def part():\n    return 1\n")
-        File(other, "package.json").writeText("""{"scripts": {"test": "run-hidden-tests"}}""")
+        File(other, "package.json").writeText("""{"scripts": {"test": HIDDEN_COMMAND}}""")
         git("init", "-q", directory = other)
 
-        val profile = serve(listOf(call("files_repo_profile", "path" to sub.path))).single()
+        val profile = serve(listOf(call(PROFILE, "path" to sub.path))).single()
 
-        assertFalse(profile, "run-hidden-tests" in profile || "package.json" in profile)
+        assertFalse(profile, HIDDEN_COMMAND in profile || "package.json" in profile)
         git("init", "-q")
-        git("config", "core.worktree", other.path)
-        val misled = serve(listOf(call("files_repo_profile"))).single()
-        assertFalse(misled, "run-hidden-tests" in misled)
+        git(CONFIG, "core.worktree", other.path)
+        val misled = serve(listOf(call(PROFILE))).single()
+        assertFalse(misled, HIDDEN_COMMAND in misled)
     }
 
     @Test
@@ -439,6 +441,22 @@ class FilesAccessScriptTest {
         runCatching { ProcessBuilder(command.toList()).redirectErrorStream(true).start().waitFor(30, TimeUnit.SECONDS) }.getOrDefault(false)
 
     private companion object {
+        const val CHANGED = "changed"
+        const val CHECK = "files_check"
+        const val COMMIT = "commit"
+        const val CONFIG = "config"
+        const val DOT_GIT = ".git"
+        const val HIDDEN_COMMAND = "run-hidden-tests"
+        const val HISTORY = "files_git_history"
+        const val IMPACT = "files_impact"
+        const val INSIDE_LINE = "def inside"
+        const val INSIDE_TEXT = "def inside():\n    return 1\n"
+        const val MAP = "files_project_map"
+        const val PROFILE = "files_repo_profile"
+        const val SECRET_FILE = "secret.py"
+        const val SECRET_TEXT = "def secret():\n    return 2\n"
+        const val THEIR_COMMIT = "their first"
+        const val WORKTREE = "worktree"
         const val APP = "app.py"
         const val FIND_SYMBOL = "files_find_symbol"
         const val GIT_DIFF = "files_git_diff"

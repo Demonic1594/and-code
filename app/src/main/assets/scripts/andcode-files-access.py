@@ -174,7 +174,8 @@ def _work_trees(here):
     trees = [top]
     git = _git_dir(top)
     if git is not None:
-        common = os.path.realpath(os.path.join(git, _first_line(os.path.join(git, "commondir")) or "."))
+        shared = _first_line(os.path.join(git, "commondir"))
+        common = os.path.realpath(os.path.join(git, shared)) if shared else git
         linked = _linked_trees(common)
         main = os.path.dirname(common)
         holds = _git_dir(main) == common
@@ -193,8 +194,9 @@ def _linked_trees(common):
     trees = []
     for name in names:
         kept = os.path.join(common, "worktrees", name)
-        tree = os.path.dirname(os.path.join(kept, _first_line(os.path.join(kept, "gitdir")) or "/."))
-        if _git_dir(tree) == os.path.realpath(kept):
+        pointer = _first_line(os.path.join(kept, "gitdir"))
+        tree = os.path.dirname(os.path.join(kept, pointer))
+        if pointer and _git_dir(tree) == os.path.realpath(kept):
             trees.append(os.path.realpath(tree))
     return trees
 
@@ -236,11 +238,12 @@ def _names_as_work_tree(common, top):
 
 
 def _lines(path):
+    """The lines of one of git's own small files, without blank ones; none where it cannot be read."""
     try:
-        with open(path, encoding="utf-8", errors="surrogateescape") as handle:
-            return [line.strip() for line in handle.read(200_000).splitlines() if line.strip()]
+        text = Path(path).read_text(encoding="utf-8", errors="surrogateescape")
     except OSError:
         return []
+    return [line.strip() for line in text.splitlines() if line.strip()]
 
 
 def _git_dir(folder):
@@ -253,11 +256,7 @@ def _git_dir(folder):
 
 
 def _first_line(path):
-    try:
-        with open(path, encoding="utf-8", errors="surrogateescape") as handle:
-            return handle.readline(4096).strip()
-    except OSError:
-        return ""
+    return next(iter(_lines(path)), "")
 
 
 def _ask(targets):
@@ -267,9 +266,9 @@ def _ask(targets):
     asked = {path: folder for path, folder in targets.items() if not any(path != other and inside(path, other) for other in folders)}
     if len(asked) > MAX_PATHS:
         raise S["ToolError"](f"{len(asked)} paths outside the project in one call; nothing was read. Name at most {MAX_PATHS}, or their folder.")
-    own = next((path for path in asked if any(inside(path, folder) for folder in OWN)), None)
-    if own is not None:
-        raise S["ToolError"](f"{own} is one of AndCode's own folders, which agents never reach; nothing was read.")
+    kept = next(filter(own, asked), None)
+    if kept is not None:
+        raise S["ToolError"](f"{kept} is one of AndCode's own folders, which agents never reach; nothing was read.")
     answer = _answer([{"path": path, "folder": folder} for path, folder in asked.items()])
     if answer.get("access") != "allowed":
         raise S["ToolError"](str(answer.get("message") or _unasked(asked)))
