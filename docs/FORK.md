@@ -142,7 +142,7 @@ v1.2.56, includes upstream's v1.2.58 (`versionName` 1.2.56, with v1.2.58's `vers
 `versionName` 1.2.56.1 and `versionCode` 90, one above upstream's, so the next release that syncs
 upstream needs a `versionCode` above 90 even if upstream's is not (Fork release accepts a fourth
 number, `vX.Y.Z.N`, for such releases). The release after it, v1.2.65, includes upstream's v1.2.59 to
-v1.2.73 (`versionName` 1.2.65, with v1.2.73's `versionCode` 104). Upstream has a v1.2.50 tag of its own (versionCode 81). `git fetch upstream main`
+v1.2.75 (`versionName` 1.2.65, with v1.2.75's `versionCode` 106). Upstream has a v1.2.50 tag of its own (versionCode 81). `git fetch upstream main`
 brings no tags, but a plain `git fetch upstream` does, and a clone that holds that tag keeps it when
 it fetches `origin`; `git fetch origin tag v1.2.50` refuses to replace it. So before listing the
 fork's changes since this release, run:
@@ -209,18 +209,21 @@ upstream wrote them, to be replaced before a fork release with that version code
 for its v1.2.59 are not in the tree at all, since the fork's own `90.txt` holds that version code.
 The fork's notes for its next release name both upstream releases.
 
-At the v1.2.73 sync, where upstream added what the fork already had, the fork's version stayed: the
+At the v1.2.75 sync, where upstream added what the fork already had, the fork's version stayed: the
 drawer's deleting and archiving on the chat's own runtime (upstream #812, #817; `ChatLifecycleRepository`
 does it here), the storage rows and "Clear download cache" in Diagnostics (#809, #815, part of #847;
 Settings → Storage does more), the permission hook's answer format (#855) and sign-in with a GitHub
 token (#860). `ContextWindowUsage` (#820) is not in the fork, since `ContextUsage` already carries what
 OpenCode reports, and `RuntimeCacheGuard` has no `clear`. Upstream's clean-up of old requests (#855),
-attachments, PRoot scratch and half-built environments (#803, #807, #847) is in, reading and deleting
-through `GuestFiles` where upstream used plain files. Compacting before a prompt (#820, #835, #848) lives in
+attachments, PRoot scratch and half-built environments (#803, #807, #847) is in, deleting through
+`GuestFiles` where upstream used plain files. Compacting before a prompt (#820, #835, #848) lives in
 `ChatPromptCompaction.kt` and applies to OpenCode only: the other agents compact on their own, so they
 are not asked about either. Sub-chats in the drawer (#850) are drawn from `DrawerModel.kt` in the fork's
-own rows. Upstream's notes for its v1.2.61 to v1.2.72 sit in `92.txt` to `103.txt` as upstream wrote them;
-`104.txt` holds the fork's.
+own rows. Upstream's long-lived guest adb server (#866) is in; `LocalRuntimeCommandRunner`
+still resolves the runtime before it takes the read lock, `startBackground` included, since the provider
+may take the write lock. Its history replay on the runtime's own scope (#863) is in too, under the fork's
+`historyLoadLocks`, which also keep a replay out of a prompt being recorded. Upstream's notes for its
+v1.2.61 to v1.2.74 sit in `92.txt` to `105.txt` as upstream wrote them; `106.txt` holds the fork's.
 
 Upstream #791 (the stall watchdog judges only the selected runtime's own sessions) was ported
 ahead of its merge upstream, at the owner's request; compare it with upstream's final version at

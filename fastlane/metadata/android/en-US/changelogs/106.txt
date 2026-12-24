@@ -1,1 +1,15 @@
-- Android device control: while wireless ADB is connected, the app keeps one adb server running, so screenshots and other ADB tools answer about twice as fast.
+- AndCode's file tools ask before they read outside the project, through Settings → Privacy → Native tool access.
+- File tools: definitions, references and callers from syntax trees for more languages, patches in the Begin Patch format, faster and fuller searches, and many fixes for renames, tests and language servers.
+- Each chat keeps its own reasoning effort, and a long chat scrolls smoothly and no longer freezes the app.
+- Agents can ask a busy chat beside them, and use tools another agent installed for good. uv and uvx are included.
+- Side questions (/btw) work on the on-device OpenCode.
+- Settings → Chat: choose whether a nearly full OpenCode chat is compacted automatically, after asking, or never, and from what share of the context.
+- The drawer shows a chat's sub-chats under it.
+- Files: export a folder as a ZIP, or import a ZIP into a new folder.
+- Server info can import a pasted opencode.json, and a local OpenCode MCP server can be given environment variables.
+- On-device OpenCode chats get their title from the first message.
+- Old logs, attachment copies, install downloads and leftovers of interrupted installs are cleaned up.
+- Fixes for voice input that never starts, MCP imports, Antigravity undoing a rename made during a reply, and prompts left by stopped Claude Code chats.
+- On-device OpenCode chats with a long history finish loading, and show their saved messages when that is slow or fails.
+- While wireless ADB is connected, the Android control tools answer faster.
+- Includes upstream v1.2.59 to v1.2.75.
