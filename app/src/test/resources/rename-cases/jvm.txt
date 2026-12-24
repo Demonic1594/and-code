@@ -3586,3 +3586,88 @@ class App {
         return item.save(3);
     }
 }
+#### Kotlin: the code asks of which class a value is
+$ {"file": "lib/Core.kt", "symbol": "Session.save", "line": 4}
+---- lib/Core.kt
+package lib
+
+class Session {
+    fun save(x: Int) = x
+}
+
+class Draft {
+    fun save(x: Int) = x
+}
+
+open class HasSession {
+    val item = Session()
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+class App(private val item: Any) {
+    fun run() = if (item is Session) item.save(1) else 0
+}
+???? asks about
+app/App.kt:6
+
+#### Kotlin: the code asks of which class a value is, for several answers
+$ {"file": "lib/Core.kt", "symbol": "Session.save", "line": 4}
+---- lib/Core.kt
+package lib
+
+class Session {
+    fun save(x: Int) = x
+}
+
+class Draft {
+    fun save(x: Int) = x
+}
+
+open class HasSession {
+    val item = Session()
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+fun run(item: Any) = when (item) {
+    is Session -> item.save(1)
+    is Draft -> item.save(2)
+    else -> 0
+}
+???? asks about
+app/App.kt:6
+app/App.kt:7
+
+#### Kotlin: what an extension is for may have a value of the name
+$ {"file": "lib/Core.kt", "symbol": "Session.save", "line": 4}
+---- lib/Core.kt
+package lib
+
+class Session {
+    fun save(x: Int) = x
+}
+
+class Draft {
+    fun save(x: Int) = x
+}
+
+open class HasSession {
+    val item = Session()
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+class App(private val item: Draft) {
+    fun HasSession.run() = item.save(1)
+
+    fun String.run() = item.save(2)
+}
+???? asks about
+app/App.kt:6

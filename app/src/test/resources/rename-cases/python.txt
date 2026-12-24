@@ -3587,3 +3587,83 @@ class Page(HasDraft, HasSession):
         return self.item.save(1)
 ???? asks about
 app.py:6
+#### Python: the code asks of which class a value is
+$ {"file": "core.py", "symbol": "Session.save", "line": 2}
+---- core.py
+class Session:
+    def save(self, x):
+        return x
+
+
+class Draft:
+    def save(self, x):
+        return x
+---- app.py
+from core import Draft, Session
+
+item = Draft()
+
+
+def run():
+    if isinstance(item, (Session, str)):
+        return item.save(1)
+    return 0
+
+
+def other():
+    return item.save(2)
+???? asks about
+app.py:8
+
+#### Python: the code asks of which class a field is
+$ {"file": "core.py", "symbol": "Session.save", "line": 2}
+---- core.py
+class Session:
+    def save(self, x):
+        return x
+
+
+class Draft:
+    def save(self, x):
+        return x
+---- app.py
+from core import Draft, Session
+
+
+class Page:
+    def __init__(self):
+        self.item = Draft()
+
+    def run(self):
+        match self.item:
+            case Session():
+                return self.item.save(1)
+        return 0
+
+    def other(self):
+        return self.item.save(2)
+???? asks about
+app.py:11
+
+#### Python: a file that fills its own names
+$ {"file": "core.py", "symbol": "Session.save", "line": 2}
+---- core.py
+class Session:
+    def save(self, x):
+        return x
+
+
+class Draft:
+    def save(self, x):
+        return x
+---- app.py
+from core import Draft, Session
+
+item = Draft()
+globals()["item"] = Session()
+
+
+def run():
+    return item.save(1)
+???? asks about
+app.py:8

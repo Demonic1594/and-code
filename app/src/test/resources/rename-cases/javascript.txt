@@ -2242,3 +2242,81 @@ const item = new Draft();
 export const run = (item: Session) => new Map<string, number>([["a", item.zzNew(1)]]);
 
 item.save(2);
+#### TypeScript: the code asks of which class a declared field is
+$ {"file": "src/core.ts", "symbol": "Session.save", "line": 2}
+---- src/core.ts
+export class Session {
+  save(x: number): number {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x: number): number {
+    return x;
+  }
+}
+---- src/app.ts
+import { Session, Draft } from "./core";
+
+export class Page {
+  item: Session | null = new Session();
+  other: Draft = new Draft();
+
+  run() {
+    if (this.item instanceof Session) return this.item.save(1);
+    return this.other instanceof Draft ? this.other.save(2) : 0;
+  }
+}
+++++ src/core.ts
+export class Session {
+  zzNew(x: number): number {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x: number): number {
+    return x;
+  }
+}
+++++ src/app.ts
+import { Session, Draft } from "./core";
+
+export class Page {
+  item: Session | null = new Session();
+  other: Draft = new Draft();
+
+  run() {
+    if (this.item instanceof Session) return this.item.zzNew(1);
+    return this.other instanceof Draft ? this.other.save(2) : 0;
+  }
+}
+
+#### JavaScript: the code asks of which class a value is
+$ {"file": "src/core.js", "symbol": "Session.save", "line": 2}
+---- src/core.js
+export class Session {
+  save(x) {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x) {
+    return x;
+  }
+}
+---- src/app.js
+import { Session, Draft } from "./core.js";
+
+let item = new Draft();
+
+export function run() {
+  if (item instanceof Session) return item.save(1);
+  return 0;
+}
+
+export const other = () => item.save(2);
+???? asks about
+src/app.js:6

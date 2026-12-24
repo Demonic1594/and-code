@@ -553,9 +553,9 @@ class _PythonNames(ast.NodeVisitor):
         return ("file", words[0]) if len(words) == 1 and _whose_own(around, words[0]) is None else (None, "")
 
     def of_field(self, called, first, last, name):
-        """What the class [called] that lines [first] to [last] have says of its field [name], as [classes_at] has it."""
+        """(what the class [called] that lines [first] to [last] have says of its field [name], as [classes_at] has it; whether it declares that)."""
         owners = [each for each in ast.walk(self.tree) if isinstance(each, ast.ClassDef) and each.name == called and first <= each.lineno <= last]
-        return self._told(owners[0], name, _said_of_field) if owners else {()}
+        return (self._told(owners[0], name, _said_of_field), _declares_field(owners[0], name)) if owners else ({()}, False)
 
     def _said_near(self, around, name):
         """What the scope of [name] in the functions [around] says that it is of, by the names of each class as the file has them."""
@@ -1408,13 +1408,13 @@ class _JsNames:
         return said, False
 
     def of_field_in(self, start, end, name):
-        """The first of [of_field] for the class that is declared at [start] and ends on the line at [end]."""
+        """The same as [of_field] for the class that is declared at [start] and ends on the line at [end]."""
         opened = self.text.find("{", start)
         while 0 <= opened <= end:
             if self.file.is_object(opened) == "class":
-                return self.of_field(name, opened + 1)[0]
+                return self.of_field(name, opened + 1)
             opened = self.text.find("{", opened + 1)
-        return {()}
+        return {()}, False
 
     def _class_of_this(self, at):
         """Where the body of the class opens that ``this`` at [at] is an object of; -1 for none, and _ANOTHERS where a function around it
@@ -3364,11 +3364,10 @@ class _Rename:
             return None
         reads = {"python": self._classes_in_python, "js": self._classes_in_js, "jvm": self._classes_in_jvm}[self.kin]
         ways, held = reads(file, site, caller)
-        if self.kin == "jvm" and _PERHAPS in ways:
-            return UNSURE, "what stands around it may have another value of that name"
         scope = "" if self.kin == "python" or caller.kind == "file" else caller.label
-        if self._is_asked_there(file, site, caller, ways, scope):
-            return UNSURE, "the code before it asks whether that is of another class"
+        doubt = self._doubt(file, site, caller, ways, scope)
+        if doubt:
+            return UNSURE, doubt
         said = self._by_classes(file, ways, scope)
         if said is None and () in ways | self._not_seen(file, ways, scope, site):
             said = self._called_like_its_class(file, site["receiver"])
@@ -3380,6 +3379,12 @@ class _Rename:
 
     def _is_a_member(self):
         return self.typed and not self.extension if self.kin == "jvm" else self.method and self.kin in TYPED
+
+    def _doubt(self, file, site, caller, ways, scope):
+        """Why what is said near the [site] of what the method is called on, [ways], may not hold there; "" where nothing is against it."""
+        if self.kin == "jvm" and _PERHAPS in ways:
+            return "what stands around it may have another value of that name"
+        return "the code before it asks whether that is of another class" if self._is_asked_there(file, site, caller, ways, scope) else ""
 
     def _is_asked_there(self, file, site, caller, ways, scope):
         """Whether the function around the [site] asks, before that, if what the method is called on is of a class of the project of which
@@ -3437,28 +3442,29 @@ class _Rename:
 
     def _from_above(self, node, name):
         """What the classes that the class [node] stands on say of the field [name] which they give its objects: the names of each class,
-        with the file that has them so, () for one that they say nothing of, and none at all where none of the project's gives it one."""
+        with the file that has them so, () for one that they say nothing of, and none at all where none of the project's gives it one; and
+        whether they declare it to be of that."""
         key = node.key, name
         if key not in self._fields_above:
-            self._fields_above[key] = {
-                (_THERE, up.path, words, "" if self.kin == "python" else up.label) if words else () for up, _ in self.family.above(node)[0] for words in self._own_field(up, name)
-            }
+            said = [(up, *self._own_field(up, name)) for up, _ in self.family.above(node)[0]]
+            ways = {(_THERE, up.path, words, "" if self.kin == "python" else up.label) if words else () for up, own, _ in said for words in own}
+            self._fields_above[key] = ways, bool(ways) and all(declared for _, own, declared in said if own)
         return self._fields_above[key]
 
     def _own_field(self, node, name):
-        """What the class [node] itself says of its field [name], by the names its own file has."""
+        """(what the class [node] itself says of its field [name], by the names its own file has; whether it declares that)."""
         if node.path not in self._read_whole:
             self._read_whole[node.path] = _File(self.graph, node.path, self.family.bases.model_of(node.path), 0, (self.name, self.new))
         file = self._read_whole[node.path]
         if self.kin == "python":
-            return file.python.of_field(node.name, node.line, node.end, name) if file.python is not None else {()}
+            return file.python.of_field(node.name, node.line, node.end, name) if file.python is not None else ({()}, False)
         if self.kin == "js":
             return self._names_of(file).of_field_in(file.offset(node.line, 0), file.offset(node.end, 0), name)
         if not self._has_one([node], name):
-            return set()
+            return set(), False
         body = self._body_of(file, node)
         private = re.search(rf"\bprivate\b[^\n;={{}}]*\b{name}\b", body) is not None
-        return {()} if private or _hides(node.lang, body, name) else _declared_as(node.lang, body, name) or {()}
+        return ({()} if private or _hides(node.lang, body, name) else _declared_as(node.lang, body, name) or {()}), True
 
     def _names_of(self, file):
         """What reads the values of a [file] of JavaScript, made once."""
@@ -3488,7 +3494,8 @@ class _Rename:
         kind, name = file.python.held_at(place)
         around = self._class_around(file, caller) if kind == "field" else None
         if around is not None and not ways:
-            ways = self._from_above(around, name) or {()}
+            above, declared = self._from_above(around, name)
+            ways, around = above or {()}, None if declared else around
         return ways, (around, name) if kind == "file" or around is not None else None
 
     def _gives_itself(self, file, words):
@@ -3639,7 +3646,8 @@ class _Rename:
         said, declared = self._names_of(file).of_field(name, at)
         around = None if declared else self._class_around(file, caller)
         if around is not None and not said:
-            said = self._from_above(around, name) or {()}
+            above, declared = self._from_above(around, name)
+            said, around = above or {()}, None if declared else around
         return said, (around, name) if around is not None else None
 
     def _classes_in_jvm(self, file, site, caller):
@@ -3723,7 +3731,7 @@ class _Rename:
         past = False
         for around in self._classes_around(file, caller):
             body = self._body_of(file, around)
-            own = {()} if _hides(file.lang, body, name) else _declared_as(file.lang, body, name) or self._from_above(around, name)
+            own = {()} if _hides(file.lang, body, name) else _declared_as(file.lang, body, name) or self._from_above(around, name)[0]
             if own:
                 return {()} if field and past else own | {_PERHAPS} if () in own and not _hides(file.lang, body, name) else own
             past = True
