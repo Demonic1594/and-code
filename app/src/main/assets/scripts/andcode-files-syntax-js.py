@@ -78,6 +78,7 @@ _NAMES = """
 (import_statement) @import
 (assignment_expression left: [(identifier) (member_expression object: (this))]) @given
 [(assignment_expression) (augmented_assignment_expression) (for_in_statement)] @put
+(call_expression function: (member_expression object: (identifier) property: (property_identifier)) arguments: (arguments . (identifier) . (_))) @assigned
 (arguments (string (string_fragment) @key))
 """
 _NAMES_OF_TYPES = """
@@ -377,6 +378,7 @@ def _any_of(types):
 
 _MORE = ("more",)  # beside what a list is written with: what is put into it later may be of another type
 _OF_ANOTHER = {"member_expression", "subscript_expression"}  # what names a member of something
+SPREAD = "..."  # among the entries of an object: where the last thing is spread in it, whose entries come before those that stand above that
 _TAKES_ONE = {"at", "every", "find", "findLast", "flatMap", "forEach", "map", "pop", "shift", "some"}  # methods of a list that give no list like it
 
 
@@ -771,6 +773,8 @@ class _Reader(_Types):
             self.take_later_value(node)
         if self.comments is not None:
             self._take_what_is_put(captured.get("put", ()))
+        for node in captured.get("assigned", ()):
+            self._take_assigned(node)
 
     # what a declaration makes known
 
@@ -879,6 +883,7 @@ class _Reader(_Types):
                 members.setdefault(self.text(each), []).append((each.start_byte, False))
             if each.type == "spread_element":
                 spread.append(self.value(each.named_children[0]) if each.named_children else None)
+                members[SPREAD] = [(each.start_byte, False)]
             self._take_member(members, each)
         expected = self.expected(node) if node.type == "object" else None
         self.on[node.start_byte] = ((expected,) if expected is not None else ()), tuple(spread)
@@ -1368,6 +1373,15 @@ class _Reader(_Types):
         """Where the value is declared that [name], a node, means."""
         row = self._bound_at(self.text(name), name.start_byte)
         return [row[5]] if row is not None and row[4] in ("local", "at") else []
+
+    def _take_assigned(self, node):
+        """Takes ``Object.assign(held, other)``, where [node] is one: each entry of the object ``held`` may be one of the other."""
+        if self.text(node.child_by_field_name("function")) != "Object.assign":
+            return
+        for place in self._places_of(node.child_by_field_name("arguments").named_children[0]):
+            typed = self.types.get(place)
+            if typed is not None and typed[0] == "lit":
+                self._may_be_more([at for rows in self.has.get(typed[1], {}).values() for at, _ in rows])
 
     def _may_be_more(self, places):
         """Adds to what the values at [places] are said to be that it may be something else; not to what a comment says of one."""

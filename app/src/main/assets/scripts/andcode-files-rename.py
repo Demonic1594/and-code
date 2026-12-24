@@ -3884,7 +3884,8 @@ class _Rename:
         rivals = self._rivals_there(file, site, caller)
         other, rival = max(((self._rate(site, node, file, caller), at) for at, node in enumerate(rivals)), default=(OTHER, 0))
         if not mine:
-            return self._unplaced(file, site)
+            sure = other == EXACT and self.kin == "js" and "use" in site  # by the tree: ``a.save()`` where a value hides the module ``a``
+            return (OTHER, "") if sure else self._unplaced(file, site)
         if other > mine:
             return OTHER, ""
         if mine == UNSURE:

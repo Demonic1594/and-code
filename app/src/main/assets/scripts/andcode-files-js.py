@@ -24,6 +24,7 @@ SUFFIXES = (".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mjs", ".cjs")
 LANGUAGES = ("javascript", "typescript")
 MAX_DEEP = 14  # steps from one type to the next that are followed
 _GLOBAL_OBJECTS = {"window", "globalThis", "self", "global"}  # what is put on one of these every file has by its name alone
+_SPREAD = "..."  # among the entries of an object: where the last thing is spread in it (see andcode-files-syntax-js.py)
 _FAR = 1 << 40  # where a name of the whole file ends (see andcode-files-syntax-js.py)
 _OUTSIDE = ("outside",)  # something of the language or of a library: none of its members is the project's
 # What a list gives back of what it holds, and what gives a list of the same.
@@ -453,7 +454,8 @@ def _member_values(value, name, deep):
         found = _members(value, "[]")[0]
     if not found:
         return [_OUTSIDE] if more == _LIBRARY else [None]
-    return [each for path, at in found for each in _value_at(("at", path, at), deep)]
+    held = [each for path, at in found for each in _value_at(("at", path, at), deep)]
+    return [*held, _MORE] if more == _ADDED else held
 
 
 def _of_a_list(value, name):
@@ -539,8 +541,7 @@ def _members(value, name, seen=()):
     project's, _OPEN where some of it is not known), from the nearest class that has one."""
     how = value[0]
     if how == "all":
-        targets = _of_the_space(_exported(value[1], name), "v")
-        return [(target[1], target[2]) for target in targets if target is not None and target[0] == "at"], _OPEN if None in targets else _LIBRARY if _OUTSIDE in targets else _CLOSED
+        return _exported_members(value[1], name)
     if how not in ("one", "class", "object", "function") or how == "function" and value[3] is None:
         return [], _LIBRARY
     path, at = value[1], value[3] if how == "function" else value[2]
@@ -548,7 +549,28 @@ def _members(value, name, seen=()):
     if said is None or (path, at) in seen:
         return [], _CLOSED
     found = _own_members(path, at, name, how)
+    if how == "object" and found and _is_spread_behind(said["has"].get(at, {}), found):
+        return _spread_over(value, found, name, (*seen, (path, at)))
     return (found, _CLOSED) if found or how == "function" else _from_above(value, name, (*seen, (path, at)))
+
+
+def _exported_members(path, name):
+    """As _members, for all that the module [path] exports."""
+    targets = _of_the_space(_exported(path, name), "v")
+    return [(target[1], target[2]) for target in targets if target is not None and target[0] == "at"], _OPEN if None in targets else _LIBRARY if _OUTSIDE in targets else _CLOSED
+
+
+def _is_spread_behind(entries, found):
+    """Whether something is spread in the object with these [entries] behind the one at the places [found]."""
+    return any(at > found[-1][1] for at, _ in entries.get(_SPREAD, ()))
+
+
+def _spread_over(value, found, name, seen):
+    """As _members, for an object that has [name] itself, at the places [found], and in which something is spread behind that."""
+    values = [each for typed in _read(value[1])["on"][value[2]][1] for each in _means(value[1], typed)]
+    known = [each for each in values if each is not None and each not in (_OUTSIDE, _SEVERAL, _MORE)]
+    over = [row for each in known for row in _members(each, name, seen)[0]]
+    return (over, _CLOSED) if over else (found, _CLOSED if len(known) == len(values) else _ADDED)
 
 
 def _own_members(path, at, name, how):
@@ -665,8 +687,8 @@ def _through(path, typed, name):
             continue
         rows, known = ([], _OPEN if value is None else _LIBRARY) if value is None or value == _OUTSIDE else _members(value, name)
         found.update(rows)
-        more = known if more == _CLOSED or known == _OPEN else more
-    if _MORE in values:
+        more = known if more == _CLOSED or known in (_OPEN, _ADDED) else more
+    if _MORE in values or None in values:
         return found, _ADDED if found else _OPEN
     return found, _ONE_OF if found and _SEVERAL in values else more
 

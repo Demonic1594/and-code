@@ -523,6 +523,39 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
     }
 
     @Test
+    fun `a rename of a function leaves the method of a value that hides its module`() {
+        write(STORE, "export function save(x: number) { return x; }")
+        write("src/lib/session.ts", "export class Session {", "  save(x: number) { return x; }", "}")
+        write(
+            APP,
+            "import * as store from './lib/store';",
+            "import { Session } from './lib/session';",
+            "export function own() { const store = new Session(); store.save(2); }",
+            "store.save(1);",
+        )
+        rename("save", STORE, 1, "keep")
+        assertTrue(read(APP), "store.save(2); }\nstore.keep(1);" in read(APP))
+    }
+
+    @Test
+    fun `a value of which only a part is known is of no one class`() {
+        write(
+            LEGACY,
+            "class Session { save(x) { return x; } }",
+            "class Draft { save(x) { return x; } }",
+            "function either(given) { const one = given || new Draft(); one.save(1); }",
+            "function spread(given) { const held = { it: new Draft(), ...given }; held.it.save(1); }",
+            "const some = { it: new Draft() }; Object.assign(some, { it: new Session() }); some.it.save(1);",
+            "const base = { it: new Session() }; const over = { it: new Draft(), ...base }; over.it.save(1);",
+        )
+        val expected = listOf("3: may", "4: may", "5: may", "6: calls")
+        val listed = uses("Session.save", LEGACY, 1)[LEGACY].orEmpty().filterNot { DEFINITION in it }
+        assertEquals(expected, listed.map { it.split(" ").take(2).joinToString(" ") })
+        val drafts = uses("Draft.save", LEGACY, 2)[LEGACY].orEmpty().filterNot { DEFINITION in it }
+        assertEquals(expected.dropLast(1), drafts.map { it.split(" ").take(2).joinToString(" ") })
+    }
+
+    @Test
     fun `what a type has under any name, and what is put on the page's object, is followed`() {
         write(STORE, "export class Session { save(x: number) { return x; } }", "export class Draft { save(x: number) { return x; } }")
         write(
