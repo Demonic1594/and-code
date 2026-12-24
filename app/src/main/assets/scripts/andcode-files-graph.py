@@ -3343,20 +3343,21 @@ def _java_other_level(owners, typed, on_a_value):
     return None if any(each is not False for each in related) else 0
 
 
-def _java_members(site):
+def _java_members(site, by_given=True):
     """([(path, first byte, what the reading says of it), ...] of the members that the use [site] of Java may be by its name and
-    by what it gives, [] or None where that cannot be told; the type that has them; whether a value of it stands before the dot)."""
+    by what it gives, [] or None where that cannot be told; the type that has them; whether a value of it stands before the dot).
+    With no [by_given], whatever the use gives."""
     around, typed, above = _java_receivers(site, site["use"][3])
     for each in around:
         found = _java_own(site, each, site["use"][0], _calls(site), above) if each is not None and each.path is not None else None
         if found != []:
-            return _that_take(site, found, found) if found else None, each, typed is not None
+            return (_that_take(site, found, found) if by_given else found) if found else None, each, typed is not None
     return [] if around else None, typed, typed is not None
 
 
-def _java_found(site):
+def _java_found(site, by_given):
     """The members that _java_members gives for the use [site], within the call's time for that; None once that is spent."""
-    return _on_chain_time(lambda: _java_members(site)[0])
+    return _on_chain_time(lambda: _java_members(site, by_given)[0])
 
 
 def _java_receivers(site, steps):
@@ -3402,17 +3403,27 @@ def _java_first(site, steps):
     member of what is around it, or a type, after its package where it is written with one."""
     name, path, offset = steps[0][1], site["path"], site["use"][1]
     called = len(steps) > 1 and steps[1][0] == "call"
+    if called and name[:1].isupper():  # what is made, or cast
+        return _as(_named_type(name, path, offset), named=False), 2
     local = _local_here(site["reading"], offset, name, called)
+    for each in _types_out(site):
+        if local is not None and each.start < local[2]:
+            break  # the local is nearer
+        found, typed = _java_first_in(site, each, name, called)
+        if found or found is None and local is None:
+            return typed, 1 + called
     if local is not None:
         written = site["reading"]["full"].get(("loc", local[2], name), local[1])
         return (_named_type(written, path, offset) if written else None), 1
-    if called and name[:1].isupper():  # what is made, or cast
-        return _as(_named_type(name, path, offset), named=False), 2
-    for each in _types_out(site):
-        found = [each] if not called and _has_constant(each, name) else _java_own(site, each, name, called)
-        if found != []:
-            return (each if found == [each] else _given_type(found, called) if found else None), 1 + called
     return (None, 2) if called else _java_type_first(site, steps)
+
+
+def _java_first_in(site, each, name, called):
+    """(whether the type [each] has the [name] that a chain starts with, None where that cannot be told; the type it gives)."""
+    if not called and _has_constant(each, name):
+        return True, each
+    found = _java_own(site, each, name, called)
+    return found and True, _given_type(found, called) if found else None
 
 
 def _java_type_first(site, steps):
@@ -3593,7 +3604,7 @@ def _by_its_chain(site, candidate, unique, peers):
 
 def _java_name_level(site, candidate, unique, evidence, peers):
     """As _tree_level, for a use of Java on a value or a class of which _java_level cannot tell more than the names."""
-    declared, known = evidence
+    declared, known = evidence if not _hides_a_local(site) else (None, False)
     if declared is None and len(site["use"][3]) == 1:
         declared = _named_class(site["use"][3][0])
     if declared is None:
@@ -3605,6 +3616,14 @@ def _java_name_level(site, candidate, unique, evidence, peers):
         return 0 if level == 2 and _out_of_static_reach(declared, candidate, peers) else level
     ruled_out = known or any(declared in _owners(peer) for peer in peers if peer.member) or _of_the_library(site, declared)
     return 0 if ruled_out else level
+
+
+def _hides_a_local(site):
+    """Whether what stands before the dot of the use [site] is the field of a class that a method declares, or an object there, and
+    not the value of that method that has the same name: _receiver_evidence would take that one."""
+    steps, reading = site["use"][3], site["reading"]
+    local = _local_here(reading, site["use"][1], steps[0][1], False) if len(steps) == 1 and steps[0][0] == "name" else None
+    return local is not None and any(each.start > local[2] and _inside(reading, each.start, steps[0][1]) for each in _types_out(site))
 
 
 def _out_of_static_reach(declared, candidate, peers):

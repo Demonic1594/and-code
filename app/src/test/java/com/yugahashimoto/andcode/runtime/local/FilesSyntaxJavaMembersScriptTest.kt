@@ -1,6 +1,7 @@
 package com.yugahashimoto.andcode.runtime.local
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -31,7 +32,7 @@ class FilesSyntaxJavaMembersScriptTest : FilesJavaProject() {
         write(
             USER,
             DEMO,
-            "class User {",
+            THE_USER,
             "    int text;",
             "    void only(int number) {}",
             "    void only(String text) {}",
@@ -48,20 +49,40 @@ class FilesSyntaxJavaMembersScriptTest : FilesJavaProject() {
     }
 
     @Test
-    fun `a pattern that is denied gives its name to what follows only where its branch leaves`() {
-        write(BASE, DEMO, A_BASE, "    int run() { return 1; }", "}")
-        write("src/demo/Other.java", DEMO, "class Other {", "    int run() { return 2; }", "}")
+    fun `a field of a class in a method hides a parameter of that method`() {
+        write(BASE, DEMO, A_BASE, RUN, "}")
+        write("src/demo/Next.java", DEMO, "class Next {", RUN, "}")
         write(
             USER,
             DEMO,
-            "class User {",
-            "    Base it;",
-            "    int one(Object any) { if (!(any instanceof Other it)) { return 0; } return it.run(); }",
-            "    int two(Object any) { if (!(any instanceof Other it)) { any.hashCode(); } return it.run(); }",
+            THE_USER,
+            "    void one(Base it) {",
+            "        class In { Next it; void in() { it.run(); } }",
+            "        it.run();",
+            "    }",
             "}",
         )
-        assertEquals(listOf(ONE_AT_FOUR), callers("Other.run"))
-        assertEquals(listOf("5 exact: User.two"), callers("Base.run"))
+        assertEquals(listOf("5 exact: User.one"), callers(BASE_RUN))
+        assertEquals(listOf("4 exact: User.one.In.in"), callers(NEXT_RUN))
+        tool("files_rename_symbol", """{"symbol": "$NEXT_RUN", "new_name": "go", "dry_run": false}""")
+        assertTrue(read(USER).contains("it.go(); } }\n        it.run();"))
+    }
+
+    @Test
+    fun `a pattern that is denied gives its name to what follows only where its branch leaves`() {
+        write(BASE, DEMO, A_BASE, "    int run() { return 1; }", "}")
+        write("src/demo/Next.java", DEMO, "class Next {", "    int run() { return 2; }", "}")
+        write(
+            USER,
+            DEMO,
+            THE_USER,
+            "    Base it;",
+            "    int one(Object any) { if (!(any instanceof Next it)) { return 0; } return it.run(); }",
+            "    int two(Object any) { if (!(any instanceof Next it)) { any.hashCode(); } return it.run(); }",
+            "}",
+        )
+        assertEquals(listOf(ONE_AT_FOUR), callers(NEXT_RUN))
+        assertEquals(listOf(TWO_AT_FIVE), callers(BASE_RUN))
     }
 
     @Test
@@ -76,12 +97,12 @@ class FilesSyntaxJavaMembersScriptTest : FilesJavaProject() {
 
     @Test
     fun `what a package keeps to itself is no member in another one`() {
-        write("src/far/Top.java", FAR, "public class Top {", "    void run() {}", "    protected void go() {}", "}")
+        write("src/far/Top.java", FAR, "public class Top {", RUN, "    protected void go() {}", "}")
         write(
             USER,
             DEMO,
             A_USER,
-            "    void run() {}",
+            RUN,
             "    class In extends far.Top {",
             "        void one() { run(); go(); }",
             "    }",
@@ -112,17 +133,17 @@ class FilesSyntaxJavaMembersScriptTest : FilesJavaProject() {
             USER,
             DEMO,
             "import java.util.Map;",
-            "class User {",
+            THE_USER,
             "    int one(Map.Entry<String, String> it) { return it.hashCode(); }",
             "    int two(Many.Entry it) { return it.hashCode(); }",
             "}",
         )
-        assertEquals(listOf("5 exact: User.two"), callers("Many.Entry.hashCode"))
+        assertEquals(listOf(TWO_AT_FIVE), callers("Many.Entry.hashCode"))
     }
 
     @Test
     fun `a value of a type parameter has what the type it extends has`() {
-        write(BASE, DEMO, A_BASE, "    void run() {}", "}")
+        write(BASE, DEMO, A_BASE, RUN, "}")
         write(
             USER,
             DEMO,
@@ -136,7 +157,7 @@ class FilesSyntaxJavaMembersScriptTest : FilesJavaProject() {
             "    void four(String[] all) { show(all); }",
             "}",
         )
-        assertEquals(listOf(ONE_AT_FOUR, "5 exact: User.two"), callers("Base.run"))
+        assertEquals(listOf(ONE_AT_FOUR, TWO_AT_FIVE), callers(BASE_RUN))
         assertEquals(listOf("9 exact: User.four"), callers("User.show", line = 7))
         assertEquals(emptyList<String>(), callers("User.show", line = 8))
     }
@@ -170,6 +191,11 @@ class FilesSyntaxJavaMembersScriptTest : FilesJavaProject() {
         const val A_BASE = "class Base {"
         const val FAR = "package far;"
         const val ONE_AT_FOUR = "4 exact: User.one"
+        const val RUN = "    void run() {}"
+        const val BASE_RUN = "Base.run"
+        const val NEXT_RUN = "Next.run"
+        const val THE_USER = "class User {"
+        const val TWO_AT_FIVE = "5 exact: User.two"
         const val PUT = "User.put"
     }
 }
