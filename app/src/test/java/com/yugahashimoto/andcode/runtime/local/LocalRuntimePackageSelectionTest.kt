@@ -9,6 +9,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlin.random.Random
 
 class LocalRuntimePackageSelectionTest {
     @get:Rule
@@ -87,8 +88,9 @@ class LocalRuntimePackageSelectionTest {
 
     @Test
     fun `the syntax trees come from this repository's pre-release, checked against its digest for both guests`() {
-        assertEquals("0.27.0", GuestSearchTools.TREE_SITTER_VERSION)
-        assertEquals("1.1.0", GuestSearchTools.TREE_SITTER_KOTLIN_VERSION)
+        // The workflow names the release, the archives and the last file in each by the tag's version.
+        assertEquals("file-tools-deps-v2", GuestSearchTools.SYNTAX_TREES_RELEASE)
+        assertEquals("syntax-trees-v2", GuestSearchTools.SYNTAX_TREES_MARKER)
         assertEquals(setOf(AARCH64, X86_64), GuestSearchTools.SYNTAX_TREES_SHA256_MUSL.keys)
         assertEquals(setOf(AARCH64, X86_64), GuestSearchTools.SYNTAX_TREES_SHA256_GNU.keys)
         mapOf(MUSL to GuestToolUpdate.Flavor.ALPINE, GNU to GuestToolUpdate.Flavor.DEBIAN).forEach { (libc, flavor) ->
@@ -98,17 +100,22 @@ class LocalRuntimePackageSelectionTest {
             assertTrue(
                 step,
                 step.contains(
-                    "releases/download/${GuestSearchTools.SYNTAX_TREES_RELEASE}/syntax-trees-0.27.0-kotlin-1.1.0-$libc-\$a.tar.gz",
+                    "releases/download/file-tools-deps-v2/syntax-trees-v2-$libc-\$a.tar.gz",
                 ),
             )
             assertTrue(step, step.contains("timeout 50 curl -fsSL -o \"\$d/syntax.tar.gz\" $DOWNLOAD_GUARDS \""))
-            // What stood there goes only behind the digest check, and the archive unpacks straight into the folder.
+            // What stood there goes only once the whole archive has unpacked beside it, behind the digest check.
             assertTrue(
                 step,
                 step.contains(
-                    "sha256sum -c - >/dev/null 2>&1 && rm -rf $home && install -d $home && tar -xzf \"\$d/syntax.tar.gz\" -C $home; ",
+                    "sha256sum -c - >/dev/null 2>&1 && { { [ -e $home ] || [ ! -e $home.old ] || mv $home.old $home; } && " +
+                        "rm -rf $home.new $home.old && install -d $home.new && " +
+                        "tar -xzf \"\$d/syntax.tar.gz\" -C $home.new && { [ ! -e $home ] || mv $home $home.old; } && " +
+                        "{ mv $home.new $home || mv $home.old $home; }; rm -rf $home.new $home.old; }; ",
                 ),
             )
+            // The start-up check, which nothing waits for, gives a slow connection longer.
+            assertTrue(GuestSearchTools.syntaxStep(flavor, 240).contains("timeout 240 curl -fsSL -o \"\$d/syntax.tar.gz\" "))
             assertTrue(step, step.startsWith(STEP_STARTS) && step.endsWith(STEP_ENDS))
         }
     }
@@ -131,46 +138,72 @@ class LocalRuntimePackageSelectionTest {
     }
 
     @Test
-    fun `the syntax trees step unpacks the archive into its folder once it has matched its digest`() {
+    fun `the syntax trees step puts the new packages in the place of the old ones`() {
         GuestToolUpdate.Flavor.entries.forEach { flavor ->
-            // rm removes the folder of a previous archive only behind the digest check; the stub keeps it from the host.
-            val run =
-                runStep(
-                    GuestSearchTools.syntaxStep(flavor),
-                    AARCH64,
-                    CURL to SUCCEEDS,
-                    SHA256SUM to SUCCEEDS,
-                    RM to SUCCEEDS,
-                    INSTALL to SUCCEEDS,
-                    TAR to SUCCEEDS,
-                )
+            val home = syntaxTreesOfAnEarlierRelease()
+            val run = unpackSyntaxTrees(flavor, home, syntaxTreesArchive())
             assertEquals(run.lines.toString(), 0, run.exit)
-            val home = GuestSearchTools.SYNTAX_TREES_HOME
-            val calls =
-                run.lines.map { call ->
-                    when {
-                        // The folder of its own choosing left out of the unpack and its clean-up, as with uv.
-                        call.startsWith(TAR) -> call.replace(Regex("\\S+/syntax\\.tar\\.gz"), "<unpacked>/syntax.tar.gz")
-                        call.startsWith(RM) && call.contains(home) -> call
-                        call.startsWith(RM) -> "rm -rf <unpacked>"
-                        call.startsWith(INSTALL) -> call
-                        else -> call.substringBefore(' ')
-                    }
-                }
-            assertEquals(
-                listOf(
-                    UNAME,
-                    CURL,
-                    SHA256SUM,
-                    "rm -rf $home",
-                    "install -d $home",
-                    "tar -xzf <unpacked>/syntax.tar.gz -C $home",
-                    "rm -rf <unpacked>",
-                ),
-                calls,
-            )
+            assertEquals(listOf(LIBRARY, GuestSearchTools.SYNTAX_TREES_MARKER), home.list().orEmpty().sorted())
+            assertEquals("nothing is left beside it", listOf(home.name), home.parentFile?.list().orEmpty().toList())
         }
     }
+
+    @Test
+    fun `the syntax trees step keeps the old packages where the new ones do not unpack whole`() {
+        GuestToolUpdate.Flavor.entries.forEach { flavor ->
+            val home = syntaxTreesOfAnEarlierRelease()
+            // Cut off in the middle, tar unpacks what comes before that and fails, as it does with no space left.
+            val whole = syntaxTreesArchive()
+            whole.writeBytes(whole.readBytes().let { it.copyOf(it.size / 2) })
+            val run = unpackSyntaxTrees(flavor, home, whole)
+            assertEquals(run.lines.toString(), 0, run.exit)
+            assertEquals(listOf(EARLIER_LIBRARY), home.list().orEmpty().toList())
+            assertEquals("nothing is left beside it", listOf(home.name), home.parentFile?.list().orEmpty().toList())
+        }
+    }
+
+    @Test
+    fun `the syntax trees step puts the old packages back after a stop between its two renames`() {
+        GuestToolUpdate.Flavor.entries.forEach { flavor ->
+            val home = syntaxTreesOfAnEarlierRelease()
+            assertTrue(home.renameTo(File("${home.path}.old")))
+            val broken = syntaxTreesArchive()
+            broken.writeBytes(broken.readBytes().let { it.copyOf(it.size / 2) })
+            val run = unpackSyntaxTrees(flavor, home, broken)
+            assertEquals(run.lines.toString(), 0, run.exit)
+            assertEquals(listOf(EARLIER_LIBRARY), home.list().orEmpty().toList())
+        }
+    }
+
+    private fun syntaxTreesOfAnEarlierRelease(): File =
+        File(folder.newFolder(), "syntax").apply {
+            mkdirs()
+            File(this, EARLIER_LIBRARY).writeText("the packages that work now")
+        }
+
+    /** An archive like the release's: a library, then the file that ends it. */
+    private fun syntaxTreesArchive(): File {
+        val content = folder.newFolder()
+        File(content, LIBRARY).writeBytes(Random(1).nextBytes(100_000))
+        File(content, GuestSearchTools.SYNTAX_TREES_MARKER).writeText("tree-sitter")
+        val archive = File(folder.newFolder(), "syntax.tar.gz")
+        val packed = ProcessBuilder(TAR, "-czf", archive.path, "-C", content.path, LIBRARY, GuestSearchTools.SYNTAX_TREES_MARKER).start()
+        assertEquals(0, packed.waitFor())
+        return archive
+    }
+
+    /** Runs the step for [flavor] with [home] as the guest's folder and [archive] as what the release has; the rest is the host's own. */
+    private fun unpackSyntaxTrees(
+        flavor: GuestToolUpdate.Flavor,
+        home: File,
+        archive: File,
+    ): StepRun =
+        runStep(
+            GuestSearchTools.syntaxStep(flavor).replace(GuestSearchTools.SYNTAX_TREES_HOME, home.path),
+            AARCH64,
+            CURL to "cp '${archive.path}' \"\$3\"",
+            SHA256SUM to SUCCEEDS,
+        )
 
     /** The same three ways a download goes wrong, for each guest's build. */
     @Test
@@ -313,6 +346,10 @@ class LocalRuntimePackageSelectionTest {
         const val WRITES_JUNK = "printf junk > \"\$3\""
         const val DOWNLOAD_GUARDS = "--connect-timeout 15 --speed-limit 1024 --speed-time 30"
         const val SHA256_CHECK = "sha256sum -c -"
+
+        // What the archive of the syntax trees has in the tests, before the file that ends it.
+        const val LIBRARY = "grammar.so"
+        const val EARLIER_LIBRARY = "earlier.so"
         const val STEP_STARTS = " && {"
         const val STEP_ENDS = "true; }"
     }

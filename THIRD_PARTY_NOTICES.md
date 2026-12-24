@@ -122,17 +122,27 @@ environment set up before it joined the install. The version and the digests are
 
 ## Syntax trees for the files server (downloaded at runtime, not bundled)
 
-Not part of the APK. The and-code-files MCP server reads a Kotlin file's definitions from its syntax tree with
-two Python packages, installed into the guest at setup and again by the start-up check for an environment set up
-before they joined the install. No distribution packages them and PyPI has no musl arm64 build of either, so this
-repository's own workflow (`.github/workflows/file-tools-deps.yml`) builds them from their sdists for each guest
-and attaches them to a pre-release. The release and each archive's SHA-256 digest are pinned in
+Not part of the APK. The and-code-files MCP server reads a source file's definitions from its syntax tree with
+the Python packages below, one for each language beside `tree-sitter` itself, installed into the guest at setup and
+again by the start-up check for an environment that lacks them or has an older set. It reads Kotlin with them so
+far; the other grammars come in the same archive. No distribution packages them and PyPI has no musl arm64 build of
+several, so this repository's own workflow (`.github/workflows/file-tools-deps.yml`) builds them from their published
+sources for each guest and attaches them to a pre-release. The release and each archive's SHA-256 digest are pinned in
 [`GuestSearchTools.kt`](app/src/main/java/com/yugahashimoto/andcode/runtime/local/GuestSearchTools.kt).
 
 | Component | Source | License |
 |---|---|---|
 | `tree-sitter` 0.27.0, the Python binding | `tree-sitter-0.27.0.tar.gz` on PyPI, built for CPython 3.11 to 3.15 into `/usr/local/lib/andcode/syntax` | MIT; the licence travels in each archive as `tree_sitter-0.27.0.dist-info/licenses/LICENSE` |
-| `tree-sitter-kotlin` 1.1.0, the Kotlin grammar | `tree_sitter_kotlin-1.1.0.tar.gz` on PyPI, built once against the stable ABI; its binding compiles against two headers of tree-sitter v0.22.6 | MIT; `tree_sitter_kotlin-1.1.0.dist-info/licenses/LICENSE` in the archive |
+| `tree-sitter-kotlin` 1.1.0, the Kotlin grammar | `tree_sitter_kotlin-1.1.0.tar.gz` on PyPI with the C sources of the crate `tree-sitter-kotlin-ng` 1.1.0, built once against the stable ABI | MIT; `tree_sitter_kotlin-1.1.0.dist-info/licenses/LICENSE` in the archive |
+| `tree-sitter-java` 0.23.5, the Java grammar | `tree_sitter_java-0.23.5.tar.gz` on PyPI with the C sources of the crate `tree-sitter-java` 0.23.5, built the same way | MIT; `tree_sitter_java-0.23.5.dist-info/licenses/LICENSE` in the archive |
+| `tree-sitter-python` 0.25.0, the Python grammar | `tree_sitter_python-0.25.0.tar.gz` on PyPI with the C sources of the crate `tree-sitter-python` 0.25.0, built the same way | MIT; `tree_sitter_python-0.25.0.dist-info/licenses/LICENSE` in the archive |
+| `tree-sitter-javascript` 0.25.0, the JavaScript grammar | `tree_sitter_javascript-0.25.0.tar.gz` on PyPI with the C sources of the crate `tree-sitter-javascript` 0.25.0, built the same way | MIT; `tree_sitter_javascript-0.25.0.dist-info/licenses/LICENSE` in the archive |
+| `tree-sitter-typescript` 0.23.2, the TypeScript grammar | `tree_sitter_typescript-0.23.2.tar.gz` on PyPI with the C sources of the crate `tree-sitter-typescript` 0.23.2, built the same way | MIT; `tree_sitter_typescript-0.23.2.dist-info/licenses/LICENSE` in the archive |
+| `tree-sitter-go` 0.25.0, the Go grammar | `tree_sitter_go-0.25.0.tar.gz` on PyPI with the C sources of the crate `tree-sitter-go` 0.25.0, built the same way | MIT; `tree_sitter_go-0.25.0.dist-info/licenses/LICENSE` in the archive |
+| `tree-sitter-rust` 0.24.2, the Rust grammar | `tree_sitter_rust-0.24.2.tar.gz` on PyPI with the C sources of the crate `tree-sitter-rust` 0.24.2, built the same way | MIT; `tree_sitter_rust-0.24.2.dist-info/licenses/LICENSE` in the archive |
+| `tree-sitter-c` 0.24.2, the C grammar | `tree_sitter_c-0.24.2.tar.gz` on PyPI with the C sources of the crate `tree-sitter-c` 0.24.2, built the same way | MIT; `tree_sitter_c-0.24.2.dist-info/licenses/LICENSE` in the archive |
+| `tree-sitter-cpp` 0.23.4, the C++ grammar | `tree_sitter_cpp-0.23.4.tar.gz` on PyPI with the C sources of the crate `tree-sitter-cpp` 0.23.4, built the same way | MIT; `tree_sitter_cpp-0.23.4.dist-info/licenses/LICENSE` in the archive |
+| `tree-sitter-c-sharp` 0.23.5, the C# grammar | `tree_sitter_c_sharp-0.23.5.tar.gz` on PyPI with the C sources of the crate `tree-sitter-c-sharp` 0.23.5, built the same way | MIT; `tree_sitter_c_sharp-0.23.5.dist-info/licenses/LICENSE` in the archive |
 
 ## Gradle / Android dependencies
 
