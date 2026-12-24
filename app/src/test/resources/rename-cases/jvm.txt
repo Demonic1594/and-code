@@ -1758,3 +1758,70 @@ class App(private val first: Mine, private val second: Request) {
 
     fun refer() = listOf(Mine::zzNew, Request::send)
 }
+
+#### Kotlin: a function in a function hides the method of that name after it
+$ {"file": "app/T.kt", "symbol": "T.call", "line": 4}
+---- app/T.kt
+package app
+
+class T {
+    private fun call(op: String, n: Int = 0): String = op + n
+
+    fun one() = call("a")
+
+    fun two(): String {
+        val first = call("a")
+        fun call(vararg args: Pair<String, Any>): String = args.toString()
+        return call("a" to 1, "b" to 2) + first
+    }
+
+    fun three(): String {
+        if (one() == "a") {
+            fun call() = "b"
+        }
+        return call("a", 3)
+    }
+}
+???? asks about
+app/T.kt:11
+
+#### Kotlin: a function in a function hides one of the file
+$ {"file": "app/F.kt", "symbol": "call", "line": 3}
+---- app/F.kt
+package app
+
+fun call(op: String) = op
+
+fun one() = call("a")
+
+fun two(): String {
+    fun call(n: Int) = n.toString()
+    return call(1)
+}
+???? asks about
+app/F.kt:9
+
+#### Kotlin: a method is called on this where a function in the function has its name
+$ {"file": "app/T.kt", "symbol": "T.call", "line": 4}
+---- app/T.kt
+package app
+
+class T {
+    fun call(op: String) = op
+
+    fun two(): String {
+        fun call(n: Int) = n.toString()
+        return this.call("a") + T().call("b")
+    }
+}
+++++ app/T.kt
+package app
+
+class T {
+    fun zzNew(op: String) = op
+
+    fun two(): String {
+        fun call(n: Int) = n.toString()
+        return this.zzNew("a") + T().zzNew("b")
+    }
+}

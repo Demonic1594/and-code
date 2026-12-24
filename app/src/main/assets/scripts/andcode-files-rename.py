@@ -3013,10 +3013,25 @@ class _Rename:
 
     def _nearer_than_the_class(self, file, site, around):
         """The verdict that something between the use and the class [around] it gives: what claims the name there, or an object."""
+        if file.lang == "kotlin" and site["receiver"] is None and self._has_a_local(file, site):
+            return UNSURE, f"a function in the one around it is called {self.name} too"
         said = self._claimed(file, site) if "use" in site and site["receiver"] is None else None
         if said is None and file.lang == "java" and "offset" in site:
             said = self._in_an_object(file, site, around)
         return said
+
+    def _has_a_local(self, file, site):
+        """Whether a function around the [site] in a file of Kotlin has one of its own of the name before it: that is what is called
+        there, unless it does not take what it is given."""
+        at = site["offset"] if "offset" in site else file.offset(site["line"], site["at"])
+        functions = {self.graph._label(each) for each in file.model["syms"] if each["k"] not in self.graph.CLASS_KINDS}  # skipcq: PYL-W0212
+        for each in file.model["syms"]:
+            if each["n"] == self.name and each["sc"] in functions and each["s"] <= site["line"]:
+                declared = file.offset(each["s"], self._declared_at(file, each["s"]))
+                sign, opened = file.opened_by(declared)
+                if sign == "{" and declared < at < file.closed_at(opened):
+                    return True
+        return False
 
     def _above_is_outside(self, around):
         """Whether only a class outside the project can have the method that the class [around] calls through super."""
