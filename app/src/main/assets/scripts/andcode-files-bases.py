@@ -6,7 +6,9 @@ a.Builder``, ``implements a.Builder<One>`` in a class that is called Builder its
 A name is followed to where each is declared, as a type checker does it (what a file binds the name to, then
 what the module that this is from binds it to), with one difference: nothing is run and no library is read. So there are three
 answers for a name: the classes of the project it is, with how sure that is; that it is from elsewhere; or that it is the
-project's and not seen to be a class, which is for whoever asks to pass on as a question.
+project's and not seen to be a class, which is for whoever asks to pass on as a question. That it is from elsewhere is said
+of what is called like a class of the project only where something shows it: a module of Python or Node, a package that the
+project says it takes, a class that every browser has.
 
 andcode-files-mcp.py loads this file; it has no tools of its own.
 """
@@ -32,6 +34,20 @@ _JS_GIVES = re.compile(r"\bexport\s+(?:type\s+)?(?:\{([^{}]*)\}|\*\s*(?:as\s+([\
 _JS_DEFAULT = re.compile(rf"\bexport\s+default\s+(?:abstract\s+)?(?:class|interface)\s+([\w$]+)|(?:\bexport\s+default|\bmodule\.exports\s*=|\bexport\s*=)\s*({_DOTTED})\s*(?:;|$)", re.MULTILINE)
 _GIVES_A_NAME = re.compile(r"=|\bas\s|\bdefault\b")  # what every line has that calls a class something else as well
 _KNOWN_ROOTS = {"Any", "Object", "object"}
+_JS_GLOBALS = re.compile(
+    r"(?:AggregateError|Animation|Array|ArrayBuffer|AsyncGenerator|AsyncIterable|AsyncIterator|Atomics|Attr|Audio|AudioContext|Awaited|BigInt|BigInt64Array|BigUint64Array|"
+    r"Blob|Boolean|BroadcastChannel|Buffer|CSSStyleSheet|Cache|CacheStorage|CanvasRenderingContext2D|Clipboard|ClipboardItem|Comment|Crypto|CryptoKey|CustomEvent|"
+    r"DOM[A-Z]\w*|DataTransfer|DataView|Date|DateConstructor|Document|DocumentFragment|DragEvent|Element|Error|ErrorEvent|EvalError|Event|EventSource|EventTarget|Exclude|"
+    r"Extract|File|FileList|FileReader|FinalizationRegistry|Float32Array|Float64Array|FocusEvent|FontFace|FormData|Function|Generator|Geolocation|HTML\w+|Headers|History|"
+    r"IDB[A-Z]\w*|Image|ImageBitmap|ImageData|InputEvent|Int16Array|Int32Array|Int8Array|IntersectionObserver|Iterable|IterableIterator|Iterator|JSON|KeyboardEvent|Location|"
+    r"Map|Math|MediaQueryList|MediaRecorder|MediaStream|MessageChannel|MessageEvent|MessagePort|MouseEvent|MutationObserver|Navigator|Node|NodeList|NonNullable|Notification|"
+    r"Number|Object|OffscreenCanvas|Omit|Option|Parameters|Partial|Path2D|Performance|PerformanceObserver|Pick|PointerEvent|Promise|PromiseLike|Proxy|RTC[A-Z]\w*|Range|"
+    r"RangeError|ReadableStream|Readonly|ReadonlyArray|ReadonlyMap|ReadonlySet|Record|ReferenceError|Reflect|RegExp|Request|Required|ResizeObserver|Response|ReturnType|"
+    r"SVG\w+|Screen|Selection|ServiceWorker|Set|ShadowRoot|SharedArrayBuffer|SharedWorker|Storage|StorageEvent|String|StyleSheet|SubmitEvent|Symbol|SyntaxError|Text|"
+    r"TextDecoder|TextEncoder|Touch|TouchEvent|TransformStream|TypeError|UIEvent|URIError|URL|URLSearchParams|Uint16Array|Uint32Array|Uint8Array|Uint8ClampedArray|"
+    r"WeakMap|WeakRef|WeakSet|WebGL\w+|WebSocket|WheelEvent|Window|Worker|WritableStream|XMLHttpRequest)$"
+)  # what is there without an import, in Node, in a browser or in TypeScript
+_JS_MODULE = re.compile(r"^\s*(?:import|export)\b|\bmodule\s*\.\s*exports\b|^\s*exports\s*\.", re.MULTILINE)
 
 
 def parts(text, pairs="()[]{}"):
@@ -101,6 +117,7 @@ class Bases:
         self._js = self._scripts = None
         self._brought = {}  # the path of a file of Python that may import a name twice -> {a name: {(module, what it is there): True}}
         self._told = {}  # what _bound was asked of a file outside of any class -> what it said
+        self._takes = None  # the modules that a Python project says it has from others, see _is_a_librarys
 
     # -- what is read of a file
 
@@ -228,7 +245,19 @@ class Bases:
     def _jvm(self, node, words, steps):
         reads = (self._around, self._by_an_import, self._beside, self._by_a_wildcard, self._by_the_name)
         found, sure = next(filter(None, (read(node, words) for read in reads)), ([], OTHER))
-        return self._through(found, sure, steps), False
+        return self._through(found, sure, steps), not found and self._is_in_ours(node, words)
+
+    def _is_in_ours(self, node, words):
+        """Whether [words], which are no class that is seen, are something of a class or of a package of the project: ``Api.Companion.Log``."""
+        if len(words) > 1 and self.meant(node, words[:-1])[0]:
+            return True
+        packages = {self._package(each.path) for each in self.classes(words[-1], "jvm")} - {""}
+        for fq, alias, wildcard in self.model_of(node.path).get("imp", []):
+            if not wildcard and (alias or fq.rpartition(".")[2]) == words[0]:
+                around = fq.split(".")[:-1]
+                if any(fq.startswith(each + ".") for each in packages) or any(part[:1].isupper() and self._whole(".".join(around[: at + 1])) for at, part in enumerate(around)):
+                    return True
+        return False
 
     def _around(self, node, words):
         """(the classes that [words] are in those around the class [node], or in what they stand on, how sure), the innermost first; None
@@ -327,7 +356,7 @@ class Bases:
         ways += [self._bound(path, (*each, *words[1:]), node, steps + 1) for each in given if each != words[:1]]
         if python and self.model_of(path).get("star"):
             ways += [way for way in self._by_a_star(path, words, steps) if not ways or way[0]]
-        return self._either(ways) if ways else ([], self._is_a_value(path, words[0], python))
+        return self._either(ways) if ways else ([], self._is_a_value(path, words[0], python) or not python and self._is_a_global_of_ours(path, words))
 
     def _its_own(self, path, words, node, steps):
         """The way that [words] are a class of the file [path] itself, in the class around [node] first, as a list; what is in a function
@@ -372,15 +401,36 @@ class Bases:
 
     def _is_a_value(self, path, name, python):
         """Whether [name], which no import and no class of the file [path] binds, is a value there and not a name of the language."""
+        text, word = self._text(path), rf"(?<![\w$.]){re.escape(name)}(?![\w$])"
         if python:
-            return not hasattr(builtins, name)
-        return re.search(rf"[(,]\s*{re.escape(name)}\s*[:,)=]|\b(?:const|let|var)\s+{re.escape(name)}\b", self._text(path)) is not None
+            return not hasattr(builtins, name) or re.search(rf"{word}\s*(?::[^=\n]*)?=(?!=)|\b(?:as|for)\s+{word}", text) is not None
+        taken = rf"[{{\[,:]\s*{word}\s*(?:=[^{{}}]*)?[,}}\]](?:[^{{}}()=;]|\{{[^{{}}]*\}})*[}}\])]?\s*(?:=(?![=>])|\)|:)"  # out of another: ``const { Log } = lib``
+        return re.search(rf"[(,]\s*{word}\s*[:,)=]|\b(?:const|let|var)\s+{word}|{taken}", text) is not None
+
+    def _is_a_global_of_ours(self, path, words):
+        """Whether [words], which nothing in the JavaScript file [path] binds, may be a class that another script of the project has for all."""
+        if not self._may_be_ours(words[-1], "js"):
+            return False
+        if len(words) > 1 or not _JS_GLOBALS.match(words[0]):
+            return True
+        for each in self.classes(words[0], "js"):
+            if _JS_MODULE.search(self._text(each.path)) is None:
+                return True
+        gives = re.compile(rf"\b(?:window|globalThis|global|self)\s*(?:\.\s*|\[\s*['\"]){re.escape(words[0])}\b[\s'\"\]]*=(?!=)|^\s*(?:declare\s+)?(?:var|interface)\s+{re.escape(words[0])}\b")
+        return any(gives.search(text) for lines in self.lines_with(words[0]).values() for text in lines.values())
+
+    def _may_be_ours(self, name, family):
+        """Whether the project has a class [name] in the languages of [family], or gives that name to anything."""
+        if self.classes(name, family):
+            return True
+        gives = re.compile(rf"(?:^|[;,{{]|\b(?:const|let|var|type)\s)\s*{re.escape(name)}\s*(?::[^=\n]*)?=(?![=>])|\bas\s+{re.escape(name)}(?![\w$])")
+        return any(gives.search(text) for path, lines in self.lines_with(name).items() if self.graph._family(self.graph._language(path)) == family for text in lines.values())  # skipcq: PYL-W0212
 
     def _by_a_star(self, path, words, steps):
         """The ways that the modules which the Python file [path] imports all of bind [words]."""
         ways = [self._from(path, module, list(words), steps + 1) for module in self.model_of(path).get("star", [])]
         seen = [way for way in ways if way[0]]
-        return seen or ([([], True)] if any(ours for _, ours in ways) and not hasattr(builtins, words[0]) else [])
+        return seen or ([([], True)] if any(ours for _, ours in ways) and (not hasattr(builtins, words[0]) or self.classes(words[0], "python")) else [])
 
     def _from(self, path, module, names, steps):
         """What [names] are in [module], as the file [path] imports it: the first of them may still be modules in it."""
@@ -392,7 +442,28 @@ class Bases:
             if files:
                 ways = [self._bound(each, tuple(names[size:]), None, steps) for each in files]
                 return self._either([way for way in ways if way[0]] or ways)  # one that has none of the name is not the file that is meant
-        return [], module.startswith(".")
+        return [], not self._is_a_librarys(module, names)
+
+    def _is_a_librarys(self, module, names):
+        """Whether what Python calls [names] in the [module], which is none that is seen in the project, is surely from elsewhere: from a
+        module that comes with Python or that the project says it takes, and not from the project's own copy of that."""
+        first, *inner = module.split(".")
+        name = names[-1] if names else module.rpartition(".")[2]
+        if not first:
+            return False
+        if first not in self.graph.PYTHONS_OWN and first.lower() not in self._taken():
+            return not self._may_be_ours(name, "python")
+        parts = {part for each in self.classes(name, "python") for part in (*os.path.dirname(each.path).split(os.sep), os.path.splitext(os.path.basename(each.path))[0])}
+        return parts.isdisjoint({first, *inner[1:]})
+
+    def _taken(self):
+        """The first words of the modules that the project says it takes from others, in lower case."""
+        if self._takes is None:
+            listed = self.files._git_files(self.root)  # skipcq: PYL-W0212
+            names = listed if listed is not None else [self.files._rel(str(path), self.root) for path in self.files.list_files(self.root)]  # skipcq: PYL-W0212
+            packages = self.files.PACKAGES
+            self._takes = packages.python_takes({name: self.files._read_text(os.path.join(self.root, name)) or "" for name in names if packages.PY_MANIFESTS.search(name)}) if packages is not None else set()  # skipcq: PYL-W0212
+        return self._takes
 
     def _files_of(self, module, path):
         """The files of the project that [module] is to the Python file [path], those beside it first; more than one may be called so."""
@@ -419,7 +490,9 @@ class Bases:
     def _from_js(self, path, spec, names, steps):
         files = self._js_files(spec, path)
         if not files:
-            return [], spec.startswith(".")
+            packages, name = self.graph._js_packages(self.root), names[-1] if names else "*"  # skipcq: PYL-W0212
+            known = packages is not None and packages.outside(spec, path)
+            return [], not known and (spec.startswith(".") or name in ("*", "default") or self._may_be_ours(name, "js"))
         if names[:1] == ["*"]:
             names = names[1:]
         ways = [self._js_gives(each, names, steps) for each in files] if names else []

@@ -1368,6 +1368,8 @@ export class Elsewhere extends Base {
     return 8;
   }
 }
+---- package.json
+{ "dependencies": { "lib": "^1.0.0" } }
 ++++ base.ts
 export class Request {
   zzNew() {
@@ -1641,6 +1643,8 @@ export function use() {
   const own = new Own();
   return own.send(3);
 }
+---- package.json
+{ "devDependencies": { "some-http": "^1.0.0" } }
 ++++ client.js
 export class Client {
   zzNew(x) { return x; }
@@ -1732,3 +1736,509 @@ export function second() {
 }
 ???? asks about
 app.js:10
+#### JavaScript: what a file loads by a path that no file has is not taken for a library's
+$ {"file": "src/core.js", "symbol": "Session.save", "line": 2}
+---- src/core.js
+export class Session {
+  save(x) {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x) {
+    return x;
+  }
+}
+---- src/app.js
+import { Session, Draft } from "$lib/core";
+
+export const a = new Session().save(1);
+???? asks about
+src/app.js:3
+
+#### JavaScript: two scripts of a page share what they declare
+$ {"file": "src/core.js", "symbol": "Session.save", "line": 2}
+---- src/core.js
+class Session {
+  save(x) {
+    return x;
+  }
+}
+
+class Draft {
+  save(x) {
+    return x;
+  }
+}
+---- src/app.js
+const item = new Session();
+item.save(1);
+new Draft().save(2);
+???? asks about
+src/app.js:2
+src/app.js:3
+
+#### JavaScript: what is loaded where it is used is not taken for a library's
+$ {"file": "src/core.js", "symbol": "Session.save", "line": 2}
+---- src/core.js
+export class Session {
+  save(x) {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x) {
+    return x;
+  }
+}
+---- src/app.js
+const { Session, Draft } = await import("./core.js");
+
+const item = new Session();
+item.save(1);
+new Draft().save(2);
+???? asks about
+src/app.js:4
+src/app.js:5
+
+#### JavaScript: a var in a block belongs to the whole function
+$ {"file": "src/core.js", "symbol": "Session.save", "line": 2}
+---- src/core.js
+export class Session {
+  save(x) {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x) {
+    return x;
+  }
+}
+---- src/app.js
+import { Session, Draft } from "./core.js";
+
+const item = new Draft();
+
+export function run(a) {
+  if (a) {
+    var item = new Session();
+  }
+  return item.save(1);
+}
+
+item.save(2);
+++++ src/core.js
+export class Session {
+  zzNew(x) {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x) {
+    return x;
+  }
+}
+++++ src/app.js
+import { Session, Draft } from "./core.js";
+
+const item = new Draft();
+
+export function run(a) {
+  if (a) {
+    var item = new Session();
+  }
+  return item.zzNew(1);
+}
+
+item.save(2);
+
+#### JavaScript: a parameter that a default goes before
+$ {"file": "src/core.js", "symbol": "Session.save", "line": 2}
+---- src/core.js
+export class Session {
+  save(x) {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x) {
+    return x;
+  }
+}
+---- src/app.js
+import { Session, Draft } from "./core.js";
+
+const item = new Draft();
+
+export function run(a = [1, 2], item = new Session()) {
+  return item.save(1);
+}
+
+item.save(2);
+???? asks about
+src/app.js:6
+
+#### JavaScript: the parameter of an arrow among other arguments
+$ {"file": "src/core.js", "symbol": "Session.save", "line": 2}
+---- src/core.js
+export class Session {
+  save(x) {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x) {
+    return x;
+  }
+}
+---- src/app.js
+import { Session, Draft } from "./core.js";
+
+const item = new Draft();
+
+[new Session()].reduce((item, n) => item.save(1), item.save(2));
+???? asks about
+src/app.js:5
+
+#### JavaScript: a value that is given anew by taking something apart
+$ {"file": "src/core.js", "symbol": "Session.save", "line": 2}
+---- src/core.js
+export class Session {
+  save(x) {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x) {
+    return x;
+  }
+}
+---- src/app.js
+import { Session, Draft } from "./core.js";
+
+let item = new Draft();
+[item] = [new Session()];
+item.save(1);
+???? asks about
+src/app.js:5
+
+#### JavaScript: a field that a class of another file gives
+$ {"file": "src/core.js", "symbol": "Session.save", "line": 2}
+---- src/core.js
+export class Session {
+  save(x) {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x) {
+    return x;
+  }
+}
+
+export class HasSession {
+  constructor() {
+    this.item = new Session();
+  }
+}
+---- src/app.js
+import { Draft, HasSession } from "./core.js";
+
+const item = new Draft();
+
+export class Page extends HasSession {
+  run() {
+    return this.item.save(1);
+  }
+}
+
+item.save(2);
+++++ src/core.js
+export class Session {
+  zzNew(x) {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x) {
+    return x;
+  }
+}
+
+export class HasSession {
+  constructor() {
+    this.item = new Session();
+  }
+}
+++++ src/app.js
+import { Draft, HasSession } from "./core.js";
+
+const item = new Draft();
+
+export class Page extends HasSession {
+  run() {
+    return this.item.zzNew(1);
+  }
+}
+
+item.save(2);
+
+#### JavaScript: the same for the class of the other value
+$ {"file": "src/core.js", "symbol": "Session.save", "line": 2}
+---- src/core.js
+export class Session {
+  save(x) {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x) {
+    return x;
+  }
+}
+
+export class HasDraft {
+  constructor() {
+    this.item = new Draft();
+  }
+}
+---- src/app.js
+import { Session, HasDraft } from "./core.js";
+
+const item = new Session();
+
+export class Page extends HasDraft {
+  run() {
+    return this.item.save(1);
+  }
+}
+
+item.save(2);
+++++ src/core.js
+export class Session {
+  zzNew(x) {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x) {
+    return x;
+  }
+}
+
+export class HasDraft {
+  constructor() {
+    this.item = new Draft();
+  }
+}
+++++ src/app.js
+import { Session, HasDraft } from "./core.js";
+
+const item = new Session();
+
+export class Page extends HasDraft {
+  run() {
+    return this.item.save(1);
+  }
+}
+
+item.zzNew(2);
+
+#### TypeScript: a parameter of a function that says what it gives by an object
+$ {"file": "src/core.ts", "symbol": "Session.save", "line": 2}
+---- src/core.ts
+export class Session {
+  save(x: number): number {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x: number): number {
+    return x;
+  }
+}
+---- src/app.ts
+import { Session, Draft } from "./core";
+
+const item = new Draft();
+
+export function run(item: Session): { a: number; b: string } {
+  return { a: item.save(1), b: "" };
+}
+
+item.save(2);
+++++ src/core.ts
+export class Session {
+  zzNew(x: number): number {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x: number): number {
+    return x;
+  }
+}
+++++ src/app.ts
+import { Session, Draft } from "./core";
+
+const item = new Draft();
+
+export function run(item: Session): { a: number; b: string } {
+  return { a: item.zzNew(1), b: "" };
+}
+
+item.save(2);
+
+#### TypeScript: a parameter of a function that says what it gives by a function
+$ {"file": "src/core.ts", "symbol": "Session.save", "line": 2}
+---- src/core.ts
+export class Session {
+  save(x: number): number {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x: number): number {
+    return x;
+  }
+}
+---- src/app.ts
+import { Session, Draft } from "./core";
+
+const item = new Draft();
+
+export const run = (item: Session): (() => number) => {
+  return () => item.save(1);
+};
+
+item.save(2);
+++++ src/core.ts
+export class Session {
+  zzNew(x: number): number {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x: number): number {
+    return x;
+  }
+}
+++++ src/app.ts
+import { Session, Draft } from "./core";
+
+const item = new Draft();
+
+export const run = (item: Session): (() => number) => {
+  return () => item.zzNew(1);
+};
+
+item.save(2);
+
+#### TypeScript: an arrow after the colon of a choice
+$ {"file": "src/core.ts", "symbol": "Session.save", "line": 2}
+---- src/core.ts
+export class Session {
+  save(x: number): number {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x: number): number {
+    return x;
+  }
+}
+---- src/app.ts
+import { Session, Draft } from "./core";
+
+const item = new Draft();
+
+export const run = (a: boolean, use: (n: unknown) => unknown) => (a ? use(a) : (item: Session) => { return item.save(1); });
+
+export const all = [true].map((a) => a ? String(a) : (item: Session) => {
+  return item.save(2);
+});
+
+item.save(3);
+++++ src/core.ts
+export class Session {
+  zzNew(x: number): number {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x: number): number {
+    return x;
+  }
+}
+++++ src/app.ts
+import { Session, Draft } from "./core";
+
+const item = new Draft();
+
+export const run = (a: boolean, use: (n: unknown) => unknown) => (a ? use(a) : (item: Session) => { return item.zzNew(1); });
+
+export const all = [true].map((a) => a ? String(a) : (item: Session) => {
+  return item.zzNew(2);
+});
+
+item.save(3);
+
+#### TypeScript: the comma between the types of a call
+$ {"file": "src/core.ts", "symbol": "Session.save", "line": 2}
+---- src/core.ts
+export class Session {
+  save(x: number): number {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x: number): number {
+    return x;
+  }
+}
+---- src/app.ts
+import { Session, Draft } from "./core";
+
+const item = new Draft();
+
+export const run = (item: Session) => new Map<string, number>([["a", item.save(1)]]);
+
+item.save(2);
+++++ src/core.ts
+export class Session {
+  zzNew(x: number): number {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x: number): number {
+    return x;
+  }
+}
+++++ src/app.ts
+import { Session, Draft } from "./core";
+
+const item = new Draft();
+
+export const run = (item: Session) => new Map<string, number>([["a", item.zzNew(1)]]);
+
+item.save(2);
