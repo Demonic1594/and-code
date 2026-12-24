@@ -372,8 +372,8 @@ of it:
   the runtime is set up): `curl` inside the on-device sandbox downloads the release of
   `astral-sh/uv` pinned in the app from GitHub (`github.com` and the download host it redirects to)
   and checks it against the SHA-256 digest pinned in the app.
-- **The syntax tree packages** (`tree-sitter` and its Kotlin grammar, behind the files server's
-  reading of Kotlin; installed when the runtime is set up): `curl` inside the on-device sandbox
+- **The syntax tree packages** (`tree-sitter` and its grammars, behind the files server's reading of
+  source code; installed when the runtime is set up): `curl` inside the on-device sandbox
   downloads the release of AndCode's own repository that is pinned in the app
   (`github.com/Demonic1594/and-code` and the download host it redirects to) and checks it against
   the SHA-256 digest pinned in the app.

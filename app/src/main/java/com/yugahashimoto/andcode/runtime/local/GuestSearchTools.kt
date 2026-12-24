@@ -17,9 +17,9 @@ import com.yugahashimoto.andcode.core.ProjectLinks
  *   building a private virtual environment for each task. No distribution package is pinned by
  *   version this way, so the official release is downloaded and checked against the SHA-256 pinned
  *   here: the musl build on Alpine, which is statically linked, and the glibc build on Debian.
- * - The syntax trees of the files server: tree-sitter and its Kotlin grammar, two Python packages it
- *   reads a Kotlin file's definitions from. No distribution has them, PyPI has no musl arm64 build
- *   of either (the phone's guest), and a wheel built for one CPython loads in no other, so this
+ * - The syntax trees of the files server: tree-sitter and its grammars, the Python packages it reads
+ *   a source file's definitions from. No distribution has them, PyPI has no musl arm64 build of
+ *   several (the phone's guest), and a wheel built for one CPython loads in no other, so this
  *   repository's own workflow builds them for each guest and attaches them to a pre-release; the
  *   archive is downloaded and checked against the SHA-256 pinned here. Where they are missing the
  *   files server reads Kotlin by line patterns, as it did before.
@@ -154,36 +154,41 @@ internal object GuestSearchTools {
             ENDING_WELL
     }
 
-    /** Pinned so every install gets the same syntax trees; bump the versions, the release and all four digests together. */
-    const val TREE_SITTER_VERSION = "0.27.0"
-    const val TREE_SITTER_KOTLIN_VERSION = "1.1.0"
+    /**
+     * Pinned so every install gets the same syntax trees; bump it and all four digests together. The archives, the
+     * marker in each and the release are all named by it. The versions of the packages stand in the marker's text.
+     */
+    const val SYNTAX_TREES_VERSION = "v2"
 
     /** The pre-release that .github/workflows/file-tools-deps.yml attaches the archives to. */
-    const val SYNTAX_TREES_RELEASE = "file-tools-deps-v1"
+    const val SYNTAX_TREES_RELEASE = "file-tools-deps-$SYNTAX_TREES_VERSION"
 
     /** SHA-256 of each Alpine archive of that release, the musl build, from the release's own SHA256SUMS. */
     val SYNTAX_TREES_SHA256_MUSL =
         mapOf(
-            AARCH64 to "51d59c8ddf3e8de748113a15b1d050f260a9a50381e31ea0361dda684976e786",
-            X86_64 to "afaff405b48c20a97b989a927bd17f48f1d822fd1cd5927aa8f588a9a38adadf",
+            AARCH64 to "85bfd47a4e476937875c3e35478fb4ba140428636fb8f600f67db195e0966a6d",
+            X86_64 to "960a1a6f075535d94d11ca0d6d6a67cd45602f57e6699dfacd844a3e23c70ffc",
         )
 
     /** SHA-256 of each Debian archive, the glibc build, from the release's own SHA256SUMS. */
     val SYNTAX_TREES_SHA256_GNU =
         mapOf(
-            AARCH64 to "2cf5f733936761f8a9f2c6bdb2a2fe4163c82f69a9307db172841949a4f93bdb",
-            X86_64 to "1c864b3279fde25b84156fde255ccb9dbc6456a36a82de5b9b8582d8ff079f33",
+            AARCH64 to "2dfbb5a01c4fa53bae9743605022ffc0e030ec4d72a4f2904955fed3d1086ee2",
+            X86_64 to "43dbe2c1e6f139beaf0ee518c7d72e31153150a8632b61dd64a192faef308fda",
         )
 
     /** Where an archive unpacks in the guest, and the file, last in the archive, whose presence says it unpacked whole. */
     const val SYNTAX_TREES_HOME = "/usr/local/lib/andcode/syntax"
-    const val SYNTAX_TREES_MARKER = "tree-sitter-$TREE_SITTER_VERSION+kotlin-$TREE_SITTER_KOTLIN_VERSION"
+    const val SYNTAX_TREES_MARKER = "syntax-trees-$SYNTAX_TREES_VERSION"
 
     /**
-     * The archive is about a megabyte. The step prints nothing, and an installer that sees no output for
+     * The archive is about 2.5 MB. The step prints nothing, and an installer that sees no output for
      * ten minutes gives up on the whole install: with tgrep's 300 and uv's 240 before it, 50 stays under that.
      */
     private const val SYNTAX_TREES_INSTALL_TIMEOUT_SECONDS = 50
+
+    /** The same for the start-up check, which nothing waits for: enough at 11 KB/s. */
+    const val SYNTAX_TREES_UPDATE_TIMEOUT_SECONDS = 240
 
     /** The digests of the archives built for [flavor]'s C library. */
     fun syntaxSha256(flavor: GuestToolUpdate.Flavor): Map<String, String> =
@@ -196,21 +201,30 @@ internal object GuestSearchTools {
      * The shell step appended to a package install that unpacks the syntax trees into [SYNTAX_TREES_HOME]
      * for the guest's machine, from the archive built for [flavor]'s C library. Best effort like
      * [uvStep]: an unknown machine, no network or a digest mismatch skips it, and the files server reads
-     * Kotlin by line pattern until the start-up check installs it on a later day. What stood there goes
-     * only once the archive has matched its digest. Nothing in the archive runs in the guest but the files
-     * server's own Python importing it.
+     * Kotlin by line pattern until the start-up check installs it on a later day. The archive unpacks beside
+     * [SYNTAX_TREES_HOME] and takes its place, by a rename, only when all of it is there: with no space left, or
+     * stopped on the way, the packages of an earlier release stay and keep working, and no half of a library is
+     * ever loaded. Stopped just between the two renames, they are put back by the next run.
+     * Nothing in the archive runs in the guest but the files server's own Python importing it.
      */
-    fun syntaxStep(flavor: GuestToolUpdate.Flavor): String {
+    fun syntaxStep(
+        flavor: GuestToolUpdate.Flavor,
+        timeoutSeconds: Int = SYNTAX_TREES_INSTALL_TIMEOUT_SECONDS,
+    ): String {
         val libc = if (flavor == GuestToolUpdate.Flavor.ALPINE) "musl" else "gnu"
         val digests = digestArms(syntaxSha256(flavor))
-        val archive = "syntax-trees-$TREE_SITTER_VERSION-kotlin-$TREE_SITTER_KOTLIN_VERSION-$libc-\$a"
+        val archive = "$SYNTAX_TREES_MARKER-$libc-\$a"
         val url = "${ProjectLinks.GITHUB_RELEASES}/download/$SYNTAX_TREES_RELEASE/$archive.tar.gz"
+        val beside = "$SYNTAX_TREES_HOME.new"
+        val before = "$SYNTAX_TREES_HOME.old"
         return BY_MACHINE + digests + AFTER_THE_DIGEST +
             TO_A_FRESH_FOLDER +
-            "timeout $SYNTAX_TREES_INSTALL_TIMEOUT_SECONDS curl -fsSL -o \"\$d/syntax.tar.gz\" $DOWNLOAD_GUARDS \"$url\" && " +
+            "timeout $timeoutSeconds curl -fsSL -o \"\$d/syntax.tar.gz\" $DOWNLOAD_GUARDS \"$url\" && " +
             "echo \"\$s  \$d/syntax.tar.gz\" | sha256sum -c - >/dev/null 2>&1 && " +
-            "rm -rf $SYNTAX_TREES_HOME && install -d $SYNTAX_TREES_HOME && " +
-            "tar -xzf \"\$d/syntax.tar.gz\" -C $SYNTAX_TREES_HOME; " +
+            "{ { [ -e $SYNTAX_TREES_HOME ] || [ ! -e $before ] || mv $before $SYNTAX_TREES_HOME; } && " +
+            "rm -rf $beside $before && install -d $beside && tar -xzf \"\$d/syntax.tar.gz\" -C $beside && " +
+            "{ [ ! -e $SYNTAX_TREES_HOME ] || mv $SYNTAX_TREES_HOME $before; } && " +
+            "{ mv $beside $SYNTAX_TREES_HOME || mv $before $SYNTAX_TREES_HOME; }; rm -rf $beside $before; }; " +
             ENDING_WELL
     }
 }
