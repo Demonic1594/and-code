@@ -2508,10 +2508,11 @@
     <string name="deny_always">Всегда отклонять</string>
     <string name="native_access_tool_install_apk">Установить APK-файл</string>
     <string name="native_access_tool_watch_file">Отслеживать изменения в файле</string>
+    <string name="native_access_tool_read_files">Чтение и поиск файлов</string>
     <string name="native_access_tool_any">Любой инструмент AndCode</string>
     <string name="native_access_card_always_scope">«Всегда разрешать» и «Всегда отклонять» применяются к: %1$s</string>
     <string name="native_access_title">Доступ к встроенным инструментам</string>
-    <string name="native_access_caption">Эти правила определяют, к каким путям за пределами папки /workspace могут получить доступ собственные инструменты AndCode (установка APK, мониторинг файлов). Если ни одно правило не распространяется на какой-либо путь, в чате появляется запрос на подтверждение. Правило «Запретить» имеет приоритет над правилом «Разрешить». Доступ к собственным папкам AndCode всегда запрещен.</string>
+    <string name="native_access_caption">Эти правила определяют, к каким путям за пределами папки /workspace могут получить доступ собственные инструменты AndCode (чтение и поиск файлов, установка APK, мониторинг файлов). Если ни одно правило не распространяется на какой-либо путь, в чате появляется запрос на подтверждение. Правило «Запретить» имеет приоритет над правилом «Разрешить». Доступ к собственным папкам AndCode всегда запрещен.</string>
     <string name="native_access_denied">Запрещено</string>
     <string name="native_access_allowed">Разрешено</string>
     <string name="native_access_empty">Правил пока нет. Ответьте на запрос о разрешении, выбрав «Всегда разрешать» или «Всегда отклонять», либо добавьте правило выше.</string>

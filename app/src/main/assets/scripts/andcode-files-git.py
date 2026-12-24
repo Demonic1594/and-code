@@ -109,6 +109,7 @@ def _git(top, args, timeout=GIT_TIMEOUT_S, stdin=None, check=True):
     )
     cmd = [
         "git",
+        *S.GIT_SAFE,
         "-C",
         str(top),
         "-c",
@@ -142,7 +143,7 @@ def _git(top, args, timeout=GIT_TIMEOUT_S, stdin=None, check=True):
 def _repo(args):
     """(work tree top, pathspec for args['path'] relative to it or None, the resolved path)."""
     target = S._resolve(args.get("path"))
-    top = S._git_root(target)
+    top = S._asked_git_root(target)  # skipcq: PYL-W0212
     if top is None:
         raise S.ToolError(f"{S._show(target)} is not inside a git repository")
     rel = os.path.relpath(target, top)
@@ -181,7 +182,7 @@ def _find_repo(handler):
     """
 
     def call(args):
-        if args.get("path") or S._git_root(Path.cwd()) is not None:
+        if args.get("path") or S._git_place(Path.cwd()) is not None:  # skipcq: PYL-W0212
             return handler(args)
         repos = _repos_below(Path.cwd())
         if not repos:
@@ -530,6 +531,7 @@ def _trim(lines, cap, whole_first=True):
     return out, 0
 
 
+# Each kind of diff and its budget; the complexity predates the reads outside the project being asked about. skipcq: PY-R1000
 def tool_git_diff(args):
     top, rel, _ = _repo(args)
     max_chars = S._int(args, "max_chars", DEFAULT_GIT_CHARS, low=1000, high=200000)
@@ -540,6 +542,7 @@ def tool_git_diff(args):
     if isinstance(extra, str):
         extra = [extra]
     specs = _pathspecs(top, rel, extra)
+    specs += [f":(top,exclude,literal){os.path.relpath(path, top)}" for path in S.ACCESS.own_below(top)]
     commit = args.get("commit")
     base = args.get("base")
     staged = args.get("staged") is True

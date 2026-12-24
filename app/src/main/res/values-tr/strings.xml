@@ -2416,10 +2416,11 @@
     <string name="deny_always">Her zaman reddet</string>
     <string name="native_access_tool_install_apk">Bir APK\'yı yükleyin</string>
     <string name="native_access_tool_watch_file">Bir dosyayı izle</string>
+    <string name="native_access_tool_read_files">Dosyaları okumak ve aramak</string>
     <string name="native_access_tool_any">Herhangi bir AndCode aracı</string>
     <string name="native_access_card_always_scope">\"Her zaman\" yanıtları şunları kapsar: %1$s</string>
     <string name="native_access_title">Yerel araç erişimi</string>
-    <string name="native_access_caption">Bu kurallar, /workspace dışındaki hangi yollara AndCode’un kendi araçlarının (APK yükleme, dosya izleme) erişebileceğini belirler. Bir yol herhangi bir kuralın kapsamına girmediğinde, sohbet penceresi size sorar. “Reddet” kuralı, “İzin ver” kuralına göre önceliklidir. AndCode’un kendi klasörlerine hiçbir zaman erişilemez.</string>
+    <string name="native_access_caption">Bu kurallar, /workspace dışındaki hangi yollara AndCode’un kendi araçlarının (dosya okuma ve arama, APK yükleme, dosya izleme) erişebileceğini belirler. Bir yol herhangi bir kuralın kapsamına girmediğinde, sohbet penceresi size sorar. “Reddet” kuralı, “İzin ver” kuralına göre önceliklidir. AndCode’un kendi klasörlerine hiçbir zaman erişilemez.</string>
     <string name="native_access_denied">Reddedildi</string>
     <string name="native_access_allowed">İzin Verilen</string>
     <string name="native_access_empty">Henüz herhangi bir kural yok. Bir onay isteğine “Her zaman izin ver” veya “Her zaman reddet” seçeneğiyle yanıt verin ya da yukarıya bir kural ekleyin.</string>

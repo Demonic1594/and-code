@@ -131,6 +131,7 @@ def _load(path):
         return None, None
     if path.is_dir():
         raise S.ToolError(f"{S._show(path)} is a directory")
+    S.ACCESS.require(path, os.path.realpath(path))
     stamp = _stamp(path)
     if stamp[1] > MAX_EDIT_BYTES:
         raise S.ToolError(f"{S._show(path)} is larger than {MAX_EDIT_BYTES // 1_000_000} MB; edit it with the agent's own tools")
