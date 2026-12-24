@@ -21,7 +21,7 @@ import java.nio.file.LinkOption
  * - tgrep, ast-grep and uv do not come from the package manager, so their programs are looked for.
  *   ast-grep counts only where npm is installed (the full development toolchain), as on a new
  *   install, and tgrep and uv only on the architectures they are published for.
- * - The syntax trees of the files server (two Python packages, [GuestSearchTools.syntaxStep]) are
+ * - The syntax trees of the files server (Python packages, [GuestSearchTools.syntaxStep]) are
  *   known by the file that is last in their archive: it is there only where one unpacked whole.
  *
  * Only [LocalRuntimeInstaller.REQUIRED_RUNTIME_PACKAGES] and its Debian counterpart are checked: the
@@ -138,8 +138,12 @@ internal object GuestToolUpdate {
             (if (missing.astGrep) GuestSearchTools.astGrepStep(listOf("npm")) else "") +
             (if (missing.tgrep) GuestSearchTools.tgrepStep() else "") +
             (if (missing.uv) GuestSearchTools.uvStep(flavor) else "") +
-            (if (missing.syntaxTrees) GuestSearchTools.syntaxStep(flavor) else "")
+            (if (missing.syntaxTrees) syntaxStep(flavor) else "")
     }
+
+    /** Nothing waits for the check, so its download may take longer than that of a first install. */
+    private fun syntaxStep(flavor: Flavor): String =
+        GuestSearchTools.syntaxStep(flavor, GuestSearchTools.SYNTAX_TREES_UPDATE_TIMEOUT_SECONDS)
 
     /** Debian's name for [abi], as in dpkg's multi-arch file names. */
     fun debianArchitecture(abi: String): String? =

@@ -17,9 +17,9 @@ import com.yugahashimoto.andcode.core.ProjectLinks
  *   building a private virtual environment for each task. No distribution package is pinned by
  *   version this way, so the official release is downloaded and checked against the SHA-256 pinned
  *   here: the musl build on Alpine, which is statically linked, and the glibc build on Debian.
- * - The syntax trees of the files server: tree-sitter and its Kotlin grammar, two Python packages it
- *   reads a Kotlin file's definitions from. No distribution has them, PyPI has no musl arm64 build
- *   of either (the phone's guest), and a wheel built for one CPython loads in no other, so this
+ * - The syntax trees of the files server: tree-sitter and its grammars, the Python packages it reads
+ *   a source file's definitions from. No distribution has them, PyPI has no musl arm64 build of
+ *   several (the phone's guest), and a wheel built for one CPython loads in no other, so this
  *   repository's own workflow builds them for each guest and attaches them to a pre-release; the
  *   archive is downloaded and checked against the SHA-256 pinned here. Where they are missing the
  *   files server reads Kotlin by line patterns, as it did before.
@@ -187,6 +187,9 @@ internal object GuestSearchTools {
      */
     private const val SYNTAX_TREES_INSTALL_TIMEOUT_SECONDS = 50
 
+    /** The same for the start-up check, which has [GuestToolUpdate.TIMEOUT_MINUTES] in all: enough at 10 KB/s. */
+    const val SYNTAX_TREES_UPDATE_TIMEOUT_SECONDS = 240
+
     /** The digests of the archives built for [flavor]'s C library. */
     fun syntaxSha256(flavor: GuestToolUpdate.Flavor): Map<String, String> =
         when (flavor) {
@@ -198,21 +201,29 @@ internal object GuestSearchTools {
      * The shell step appended to a package install that unpacks the syntax trees into [SYNTAX_TREES_HOME]
      * for the guest's machine, from the archive built for [flavor]'s C library. Best effort like
      * [uvStep]: an unknown machine, no network or a digest mismatch skips it, and the files server reads
-     * Kotlin by line pattern until the start-up check installs it on a later day. What stood there goes
-     * only once the archive has matched its digest. Nothing in the archive runs in the guest but the files
-     * server's own Python importing it.
+     * Kotlin by line pattern until the start-up check installs it on a later day. The archive unpacks beside
+     * [SYNTAX_TREES_HOME] and takes its place, by a rename, only when all of it is there: with no space left, or
+     * stopped on the way, the packages of an earlier release stay and keep working, and no half of a library is
+     * ever loaded.
+     * Nothing in the archive runs in the guest but the files server's own Python importing it.
      */
-    fun syntaxStep(flavor: GuestToolUpdate.Flavor): String {
+    fun syntaxStep(
+        flavor: GuestToolUpdate.Flavor,
+        timeoutSeconds: Int = SYNTAX_TREES_INSTALL_TIMEOUT_SECONDS,
+    ): String {
         val libc = if (flavor == GuestToolUpdate.Flavor.ALPINE) "musl" else "gnu"
         val digests = digestArms(syntaxSha256(flavor))
         val archive = "$SYNTAX_TREES_MARKER-$libc-\$a"
         val url = "${ProjectLinks.GITHUB_RELEASES}/download/$SYNTAX_TREES_RELEASE/$archive.tar.gz"
+        val beside = "$SYNTAX_TREES_HOME.new"
+        val before = "$SYNTAX_TREES_HOME.old"
         return BY_MACHINE + digests + AFTER_THE_DIGEST +
             TO_A_FRESH_FOLDER +
-            "timeout $SYNTAX_TREES_INSTALL_TIMEOUT_SECONDS curl -fsSL -o \"\$d/syntax.tar.gz\" $DOWNLOAD_GUARDS \"$url\" && " +
+            "timeout $timeoutSeconds curl -fsSL -o \"\$d/syntax.tar.gz\" $DOWNLOAD_GUARDS \"$url\" && " +
             "echo \"\$s  \$d/syntax.tar.gz\" | sha256sum -c - >/dev/null 2>&1 && " +
-            "rm -rf $SYNTAX_TREES_HOME && install -d $SYNTAX_TREES_HOME && " +
-            "tar -xzf \"\$d/syntax.tar.gz\" -C $SYNTAX_TREES_HOME; " +
+            "{ rm -rf $beside $before && install -d $beside && tar -xzf \"\$d/syntax.tar.gz\" -C $beside && " +
+            "{ [ ! -e $SYNTAX_TREES_HOME ] || mv $SYNTAX_TREES_HOME $before; } && " +
+            "mv $beside $SYNTAX_TREES_HOME; rm -rf $beside $before; }; " +
             ENDING_WELL
     }
 }

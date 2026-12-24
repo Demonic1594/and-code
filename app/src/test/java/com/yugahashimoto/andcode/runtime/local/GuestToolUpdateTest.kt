@@ -163,7 +163,7 @@ class GuestToolUpdateTest {
                     flavor,
                     GuestToolUpdate.Missing(emptyList(), astGrep = false, tgrep = false, uv = true, syntaxTrees = true),
                 )
-            assertTrue(with, with.endsWith(GuestSearchTools.syntaxStep(flavor)))
+            assertTrue(with, with.endsWith(GuestSearchTools.syntaxStep(flavor, GuestSearchTools.SYNTAX_TREES_UPDATE_TIMEOUT_SECONDS)))
         }
     }
 
