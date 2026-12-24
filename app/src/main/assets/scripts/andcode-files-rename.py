@@ -179,6 +179,7 @@ def _module(name, what):
 MAX_STEPS = 8  # names that stand for another, followed one after the other
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+_ONE_OR_ANOTHER = "it may be of one class or of another"
 _PERHAPS = ("?",)  # beside the names of a class: what stands there may be something else, but nothing says so
 _ENTERED = "<with>"  # after the names of a class: what a ``with`` statement gives of an object of it
 
@@ -2454,20 +2455,21 @@ class _Rename:
         for ask in (self._as_declaration, self._as_quoted, self._as_import, self._as_form, self._as_use):
             said = ask(file, number, column)
             if said is not None:
-                return self._as_followed(file, number, column) or said if said[0] == UNSURE else said
+                return self._as_followed(file, number, column) or said if said[0] == UNSURE and said[1] != _ONE_OR_ANOTHER else said
         return OTHER, ""
 
     def _as_followed(self, file, number, column):
-        """The verdict on a place that the text leaves open, by what the syntax tree of a script says of it and of the files it names; None where
-        that does not settle it, and for ``{ name }``, which is both a value and a key."""
+        """EXACT for a place that the text leaves open where the syntax tree of a script says, by it and the files it names, that the renamed one is
+        meant; None elsewhere: that another is meant is no reason not to ask, as a value may be of a class that has only the same methods. ``{ name }``
+        is both a value and a key, and stays open."""
         if self.kin != "js" or file.reading is None or not self.target.member or re.match(r"\s*(?:[,}]|$)", file.line(number)[column + len(self.name) :]):
             return None
         hit = self.graph._tree_hit(file.path, file.model, file.reading, file.source, number, self.name, column)  # skipcq: PYL-W0212
         if hit is None:
             return None
         everyone = [*self.family.nodes, *self.rivals]
-        sure = [self.graph._tree_edge(hit[0], node, self.alone, everyone, everyone) for node in self.family.nodes]  # skipcq: PYL-W0212
-        return (EXACT, "") if EXACT in sure else (OTHER, "") if set(sure) == {OTHER} else None
+        edges = (self.graph._tree_edge(hit[0], node, self.alone, everyone, everyone) for node in self.family.nodes)  # skipcq: PYL-W0212
+        return (EXACT, "") if EXACT in edges else None
 
     def _out_of_reach(self, file, number, column):
         """Whether what is at [column] of line [number] cannot be what is renamed: in a file of another language, a word of
@@ -3148,6 +3150,8 @@ class _Rename:
         if said is None and () in ways | self._not_seen(file, ways, scope, site):
             said = self._called_like_its_class(file, site["receiver"])
             if said is None:
+                if self.kin == "js":
+                    site.pop("use", None)  # what the tree says of the value is asked in _as_followed, which leaves another class open
                 site["receiver"] = "<expr>"  # another scope of the file may say what its own value of that name is, and not of this one
         elif said is not None and said[0] != UNSURE and held and self._may_hold_another(file, *held, said[0]):
             return UNSURE, "it may be given something else elsewhere"
@@ -3176,7 +3180,7 @@ class _Rename:
         said = {level for words in ways - {_PERHAPS} for level in self._levels(file, words, scope)}
         if said and None not in said and (len(said) == 1 or OTHER not in said) and not (said == {OTHER} and _PERHAPS in ways):  # more than one: a class that each flavour of an app has its own of
             return self._as_sure_as(min(said))
-        return (UNSURE, "it may be of one class or of another") if said - {None} else None
+        return (UNSURE, _ONE_OR_ANOTHER) if said - {None} else None
 
     def _levels(self, file, words, scope=""):
         """{how sure it is that each class that [file] calls [words] has the renamed method, None where that is not known}."""
