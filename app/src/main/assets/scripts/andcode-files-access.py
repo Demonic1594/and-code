@@ -206,21 +206,31 @@ def outside_repository(start, top, git_dir, common):
     folder that is asked about, or to name this work tree in turn."""
     top, git_dir, common, start = (os.path.realpath(path) for path in (top, git_dir, common, start))
     plain = common == git_dir == os.path.join(top, ".git") and inside(start, top)
-    if not (plain or readable(common) or top in _linked_trees(common) or _names_as_work_tree(git_dir, top)):
+    if not (plain or readable(common) or top in _linked_trees(common) or _names_as_work_tree(common, top)):
         return common
     objects = os.path.join(common, "objects")
-    lent = [os.path.join(objects, line) for line in _lines(os.path.join(objects, "info", "alternates"))]
-    for path in map(os.path.realpath, [objects, *lent]):
+    waiting, seen = [os.path.realpath(objects)], set()
+    while waiting:
+        path = waiting.pop()
         if not inside(path, common) and not readable(path):
             return path
+        seen.add(path)
+        lent = {_lender(path, line) for line in _lines(os.path.join(path, "info", "alternates"))}
+        waiting.extend(lent - seen)
     return None
 
 
-def _names_as_work_tree(git_dir, top):
-    """Whether the settings in [git_dir] give [top] as its work tree, as a submodule's do."""
-    values = [line.partition("=") for line in _lines(os.path.join(git_dir, "config"))]
+def _lender(objects, line):
+    """The folder that a [line] of the alternates of [objects] names. One in quotes, which git takes off and reads
+    escapes in, is read as all of the file system: no such line is written but by hand, or for an odd name."""
+    return "/" if line.startswith(chr(34)) else os.path.realpath(os.path.join(objects, line))
+
+
+def _names_as_work_tree(common, top):
+    """Whether the settings of the repository [common] give [top] as its work tree, as a submodule's do."""
+    values = [line.partition("=") for line in _lines(os.path.join(common, "config"))]
     return any(
-        key.strip().lower() == "worktree" and os.path.realpath(os.path.join(git_dir, value.strip().strip(chr(34)))) == top
+        key.strip().lower() == "worktree" and os.path.realpath(os.path.join(common, value.strip().strip(chr(34)))) == top
         for key, _, value in values
     )
 

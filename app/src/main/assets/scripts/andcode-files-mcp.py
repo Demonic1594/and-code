@@ -222,8 +222,16 @@ def _which(*names):
     return None
 
 
+# Before any git command. Git takes a plain folder that has HEAD, objects and refs in it for a repository and follows
+# the settings beside them, which can name a program to run (core.fsmonitor): a clone can bring such a folder, so
+# only what a .git leads to counts. That program is not asked in a .git's own settings either.
+GIT_SAFE = ("-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=false")
+
+
 def _run(cmd, cwd=None, timeout=COMMAND_TIMEOUT_S, stdin=None, env=None):
-    """Runs [cmd]; returns (exit code, stdout, stderr), or None when the program is missing."""
+    """Runs [cmd], git with GIT_SAFE; returns (exit code, stdout, stderr), or None when the program is missing."""
+    if cmd[0] == "git":
+        cmd = ["git", *GIT_SAFE, *cmd[1:]]
     try:
         proc = subprocess.run(
             cmd,
@@ -458,6 +466,15 @@ def _git_root(path):
     call may not read: what git says of one would show its files."""
     place = _git_place(path)
     return place[0] if place is not None and place[1] is None else None
+
+
+def _asked_git_root(path):
+    """The same for a tool that is about git: the app is asked about a repository that the call may not read."""
+    place = _git_place(path)
+    if place is None or place[1] is None:
+        return place and place[0]
+    ACCESS.require(place[1], place[1])
+    return _asked_git_root(path)
 
 
 # Hidden folders that hold what a project is written in rather than what a tool made: outside git, where no
@@ -3271,7 +3288,7 @@ def _checker_for(path):
 
 
 def _changed_files(root):
-    git_root = _git_root(root)
+    git_root = _asked_git_root(root)
     if git_root is None:
         raise ToolError("changed: true needs a git work tree")
     names = set()

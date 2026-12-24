@@ -138,7 +138,7 @@ def _is_test(path, root):
 
 def _changed(root, base):
     """Files changed against [base] in [root]'s git work tree, untracked ones included; deleted ones left out."""
-    top = S._git_root(root)
+    top = S._asked_git_root(root)  # skipcq: PYL-W0212
     if top is None:
         raise S.ToolError(f"{S._show(root)} is not inside a git work tree; pass scope: \"all\" or files")
     if ".." in base:

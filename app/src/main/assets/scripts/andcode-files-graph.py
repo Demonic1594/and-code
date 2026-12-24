@@ -4159,7 +4159,7 @@ class _OldFiles:
             return None  # git takes a line for a name
         try:
             if self.proc is None:
-                command = ["git", "-C", str(self.top), "cat-file", "--batch"]
+                command = ["git", *S.GIT_SAFE, "-C", str(self.top), "cat-file", "--batch"]
                 self.proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             # A git that hangs, fetching from a remote that does not answer, must not hold the call for good.
             timer = threading.Timer(S.COMMAND_TIMEOUT_S, self.proc.kill)
@@ -4453,7 +4453,7 @@ def tool_change_impact(args):
     max_depth = S._int(args, "depth", 2, high=4)
     min_level = _level_arg(args, "min_confidence", "likely")
     max_chars = S._int(args, "max_chars", DEFAULT_GRAPH_CHARS, low=200, high=100000)
-    if S._git_root(root) is None:
+    if S._asked_git_root(root) is None:  # skipcq: PYL-W0212
         raise S.ToolError(f"{S._show(root)} is not inside a git work tree")
     started = time.monotonic()
     files, changed_nodes, removed_nodes, added, added_keys, summary, unseen, outside = _changed_definitions(root, base)

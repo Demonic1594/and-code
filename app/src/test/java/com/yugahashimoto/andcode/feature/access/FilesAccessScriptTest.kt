@@ -191,8 +191,14 @@ class FilesAccessScriptTest {
                 call("files_git_blame", "path" to APP),
                 call("files_impact"),
                 call("files_check", "changed" to true),
+                call("files_run_tests", "dry_run" to true),
                 call("files_repo_profile"),
             )
+        val theirObjects = "${other.path}/.git/objects"
+        val lend = { line: String ->
+            git("init", "-q")
+            File(dotGit, "objects/info/alternates").writeText("$line\n")
+        }
         val forged =
             listOf(
                 { dotGit.writeText("gitdir: ${other.path}/.git\n") },
@@ -202,18 +208,49 @@ class FilesAccessScriptTest {
                     File(dotGit, "commondir").writeText("${other.path}/.git\n")
                 },
                 {
-                    git("init", "-q")
-                    File(dotGit, "objects/info/alternates").writeText("${other.path}/.git/objects\n")
+                    // A setting beside the pointer, where git itself does not look for it.
+                    val made = File(project, "made").apply { mkdirs() }
+                    File(made, "HEAD").writeText("ref: refs/heads/none\n")
+                    File(made, "commondir").writeText("${other.path}/.git\n")
+                    File(made, "config").writeText("[core]\n\tworktree = ${project.path}\n")
+                    dotGit.writeText("gitdir: made\n")
+                },
+                { lend(theirObjects) },
+                { lend("\"$theirObjects\"") },
+                {
+                    val between = File(project, "between/info").apply { mkdirs() }
+                    File(between, "alternates").writeText("$theirObjects\n")
+                    lend("${project.path}/between")
                 },
             )
 
         forged.forEach { forge ->
             forge()
             val replies = serve(calls)
-            replies.take(4).forEach { assertEquals(WAIT, it) }
+            replies.dropLast(1).forEach { reply -> assertTrue(reply, reply == WAIT || "outside the project" in reply) }
             replies.forEach { assertFalse(it, SECRET_LINE in it || "their first" in it || "secret.py" in it) }
             if (Files.isSymbolicLink(dotGit.toPath())) dotGit.delete() else dotGit.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `a folder shaped like a git folder runs no program that its settings name`() {
+        git("init", "-q")
+        val ran = File(root, "ran")
+        val data = File(project, "data").apply { mkdirs() }
+        listOf("objects", "refs").forEach { File(data, it).mkdirs() }
+        File(data, "HEAD").writeText("ref: refs/heads/main\n")
+        File(data, "config").writeText("[core]\n\trepositoryformatversion = 0\n\tworktree = .\n\tfsmonitor = \"touch $ran; false\"\n")
+        File(data, APP).writeText("def inside():\n    return 1\n")
+
+        val replies =
+            serve(
+                listOf("files_project_map", GIT_DIFF, "files_git_history", "files_impact", "files_repo_profile")
+                    .map { call(it, "path" to data.path) } + call("files_check", "path" to data.path, "changed" to true),
+            )
+
+        assertTrue(replies.first(), "def inside" in replies.first())
+        assertFalse("a program ran", ran.exists())
     }
 
     @Test
