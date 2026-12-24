@@ -104,6 +104,27 @@ class FilesSyntaxJavaMembersScriptTest : FilesJavaProject() {
     }
 
     @Test
+    fun `a value of a type parameter has what the type it extends has`() {
+        write(BASE, DEMO, A_BASE, "    void run() {}", "}")
+        write(
+            USER,
+            DEMO,
+            "class User<T extends Base> {",
+            "    T held;",
+            "    void one(java.util.List<T> all) { for (T each : all) { each.run(); } }",
+            "    <R extends Base> void two(R it) { it.run(); held.run(); }",
+            "    <R> void three(R it) { it.hashCode(); }",
+            "    void show(CharSequence... all) {}",
+            "    void show(Object all) {}",
+            "    void four(String[] all) { show(all); }",
+            "}",
+        )
+        assertEquals(listOf(ONE_AT_FOUR, "5 exact: User.two"), callers("Base.run"))
+        assertEquals(listOf("9 exact: User.four"), callers("User.show", line = 7))
+        assertEquals(emptyList<String>(), callers("User.show", line = 8))
+    }
+
+    @Test
     fun `Java looks for a method without boxing first, then with it, and last for any number of arguments`() {
         write(
             USER,

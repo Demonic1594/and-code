@@ -227,7 +227,8 @@ def unpacked(extra):
     "full" has it: (first byte of the declaration or of the anonymous object, last name) -> as written, or "" where the
     same declaration writes two types that end alike; a local's under ("loc", its first byte, its name).
     "given": the first byte of each use that is a call -> what it gives, a word for each argument, for a language whose reading says it.
-    "const": (first byte of the enum, name) of each constant, for such a language too.
+    "const": (first byte of the enum, name) of each constant, and "bound": (name, type, first byte, last byte) of each type
+    parameter that stands for one of a type, for such a language too.
     """
     uses = [(name, int(offset), kind, _steps(chain), int(owner)) for name, offset, kind, chain, owner in _rows(extra["use"])]
     full = {}
@@ -246,8 +247,9 @@ def unpacked(extra):
 
 
 def _besides(extra):
-    """What unpacked gives for a language whose reading says more, of [extra]: "const" and "given"."""
-    return {"const": {(int(first), name) for first, name in _rows(extra.get("const", ""))},
+    """What unpacked gives for a language whose reading says more, of [extra]: "const", "given" and "bound"."""
+    return {"bound": [(name, typed, int(low), int(high)) for name, typed, low, high in _rows(extra.get("bound", ""))],
+            "const": {(int(first), name) for first, name in _rows(extra.get("const", ""))},
             "given": {int(at): tuple(each.split(",")) if each else () for at, each in _rows(extra.get("given", ""))}}
 
 

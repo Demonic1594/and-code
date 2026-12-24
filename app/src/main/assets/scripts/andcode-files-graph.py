@@ -3538,8 +3538,13 @@ def _argument_step(word, written):
     if word in _WIDENS:
         return _BOXING if written in {"", _BOXED[word], *_ANY_VALUE, *(("Number",) if word not in ("char", "boolean") else ())} else None
     if word.endswith("[]"):
-        return _STRICT if written in ("", "Object", "Cloneable", "Serializable", *(() if word[:-2] in _WIDENS else ("[]", "Object[]"))) else None
+        return _STRICT if written in ("", "Object", "Cloneable", "Serializable", *_arrays_for(word[:-2])) else None
     return _STRICT if written in ("", "Object") or word == "String" and written in _ANY_TEXT else None
+
+
+def _arrays_for(held):
+    """The arrays that one of the type [held] may be given for, but for its own: of a primitive type none, "[]" a type parameter's."""
+    return () if held in _WIDENS else ("[]", *(f"{each}[]" for each in (_ANY_TEXT if held == "String" else ("Object",))))
 
 
 def _more_specific(one, other):
@@ -4283,6 +4288,14 @@ def _one_type(path, starts):
     return _Typed(held[starts[0]][0], path, starts[0]) if len(starts) == 1 else None
 
 
+def _bound_of(name, path, offset):
+    """The type that the type parameter [name] extends at the byte [offset] of the file [path], in Java; None where it says none,
+    and for one that is a type parameter as well."""
+    reading = _file_read(path)[1]
+    bound = next((typed for own, typed, low, high in reading["bound"] if own == name and low <= offset <= high), None)
+    return _named_type(bound, path, offset) if bound and not _hidden(reading, offset, bound) else None
+
+
 def _seen_type(name, path, offset):
     """
     The type that the single name [name] means at the byte [offset] of the file [path] (see _named_type): one declared
@@ -4291,8 +4304,10 @@ def _seen_type(name, path, offset):
     stands on it is not known.
     """
     reading = _file_read(path)[1]
-    if reading is None or _hidden(reading, offset, name):
+    if reading is None:
         return None
+    if _hidden(reading, offset, name):
+        return _bound_of(name, path, offset)
     for start, kind, _ in _scopes(reading, offset):
         lineage = _handing_down(_Typed("", path, start)) if kind in ("type", "object") else [_Typed("", path, start)]
         for each in lineage:

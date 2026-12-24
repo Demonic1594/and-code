@@ -549,7 +549,7 @@ def reading(source, declared, captured, broken):
     _, groups, named, anonymous = _declared(source, declared)
     defined = _defined(source, groups)
     around, uses, locals_, own = SYNTAX.Open((int(first), held[3]) for first, held in defined.items()), [], [], []
-    given, constants = [], []
+    given, constants, bounds = [], [], []
     for node in sorted(captured.get("id", []), key=lambda each: each.start_byte):
         at = node.start_byte
         if SYNTAX.misread(at, broken):
@@ -557,6 +557,7 @@ def reading(source, declared, captured, broken):
         hidden = _own_name(source, node)
         if hidden is not None:
             own.append("\t".join(map(str, hidden)))
+            bounds += _bound(source, node, hidden)
             continue
         rows = _matched_after(source, node)
         locals_ += rows
@@ -571,8 +572,14 @@ def reading(source, declared, captured, broken):
         "err": "\n".join(f"{low}\t{high}" for low, high in broken),
         "anon": "\n".join(f"{body.start_byte}\t{body.end_byte}\t{_made_with_a_body(source, body)}" for body in anonymous),
         "lam": "", "own": "\n".join(own), "bare": "", "cast": "", "is": "", "given": "\n".join(given),
-        "const": "\n".join(constants),
+        "const": "\n".join(constants), "bound": "\n".join(bounds),
     }
+
+
+def _bound(source, node, hidden):
+    """[the row] of "bound" for the type parameter that [node] names, of which _own_name says [hidden], where it extends a type."""
+    held = [each for child in node.parent.named_children if child.type == "type_bound" for each in child.named_children if each.type in _NAMED_TYPES]
+    return [f"{hidden[0]}\t{_written_type(source, held[0])}\t{hidden[1]}\t{hidden[2]}"] if held else []
 
 
 def _constant(source, node):
