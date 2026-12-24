@@ -374,6 +374,10 @@ def _any_of(types):
     return kept[0] if len(kept) == 1 else ("or", tuple(kept)) if 1 < len(kept) <= MAX_PARTS else None
 
 
+_MORE = ("more",)  # beside what a list is written with: what is put into it later may be of another type
+_TAKES_AT_ONCE = {"member_expression", "subscript_expression", "for_in_statement"}  # what stands around a list that nothing else has
+
+
 class _Types:
     """The types and the values that the nodes of one file write."""
 
@@ -480,7 +484,10 @@ class _Types:
         return ("new", chain, made.start_byte) if "?" not in chain.split(".") else None
 
     def _array(self, node):
-        parts = [self.value(each) for each in node.named_children[:MAX_PARTS] if each.type != "spread_element"]
+        parts = [self.value(each) for each in node.named_children[: MAX_PARTS - 1] if each.type != "spread_element"]
+        holder = _bare_parent(node)
+        if parts and (holder is None or holder.type not in _TAKES_AT_ONCE):
+            parts.append(_MORE)
         return "array", _any_of(parts) if parts else None
 
     def _awaited(self, node):

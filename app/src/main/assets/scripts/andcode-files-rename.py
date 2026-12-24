@@ -2761,7 +2761,9 @@ class _Rename:
             return None
         if level is not None:
             return self._as_renamed(file, number, column, level)
-        return (EXACT, "") if any(self._renamed(file.path, symbol) for symbol in here) else self._as_another(file, number)
+        if any(self._renamed(file.path, symbol) for symbol in here):
+            return EXACT, ""
+        return None if self._is_put_on(file, number, column) else self._as_another(file, number)
 
     def _as_another(self, file, number):
         """The verdict on a definition of the name that is not among those that are renamed."""
@@ -3343,12 +3345,9 @@ class _Rename:
         """(the site the graph weighs, the definition it is in), or (None, the verdict) where there is none to weigh."""
         graph = self.graph
         if file.reading is not None:
-            hit = graph._tree_hit(file.path, file.model, file.reading, file.source, number, self.name, column)  # skipcq: PYL-W0212
-            if hit is not None:
-                return dict(hit[0], at=column), self._caller(file, number, hit[1])
-            called = graph._CALL_AFTER.match(file.line(number), column + len(self.name))  # skipcq: PYL-W0212
-            if not file.reading["err"] or not called and not file.misread(number, column):
-                return None, (OTHER, "")  # a parameter, a local or an argument of that name
+            read = self._site_by_tree(file, number, column)
+            if read is not None:
+                return read
         if self._no_function(file, number, column):
             return None, (OTHER, "")
         if file.python is not None:
@@ -3363,6 +3362,38 @@ class _Rename:
             site["receiver"] = "<expr>"  # as the graph calls what is no name: ``"".name()``
         site["at"], site["offset"] = column, offset
         return site, self._caller(file, number, graph._enclosing(file.model, number))  # skipcq: PYL-W0212
+
+    def _site_by_tree(self, file, number, column):
+        """As _site, by the syntax tree of the file; None where that has no say."""
+        graph = self.graph
+        hit = graph._tree_hit(file.path, file.model, file.reading, file.source, number, self.name, column)  # skipcq: PYL-W0212
+        if hit is not None:
+            site = dict(hit[0], at=column)
+            if self.kin == "js" and site["receiver"] is None and site["use"][3]:
+                site["receiver"] = "<expr>"  # ``all.get("a")!.save()``, or a chain of several lines
+            return site, self._caller(file, number, hit[1])
+        called = graph._CALL_AFTER.match(file.line(number), column + len(self.name))  # skipcq: PYL-W0212
+        if file.reading["err"] and (called or file.misread(number, column)) or self.kin == "js" and self._is_no_declaration(file, number, column):
+            return None
+        return None, (OTHER, "")  # a parameter, a local or an argument of that name
+
+    def _is_put_on(self, file, number, column):
+        """Whether the name at [column] of line [number] of a script is the member that is given another function: ``client.save = (x) => x``."""
+        before, after = file.line(number)[:column], file.line(number)[column + len(self.name) :]
+        if self.kin != "js" or not self.target.member or not re.search(r"\.\s*$", before) or not re.match(r"\s*=(?![=>])", after):
+            return False
+        owner = re.search(r"([\w$]+)\s*\.\s*prototype\s*\.\s*$", before)  # ``Other.prototype.save = …`` declares it for a class of the file
+        near = {node.name for node in self.family.types.values()} | self.graph._owners(self.target)  # skipcq: PYL-W0212
+        return owner is None or owner.group(1) in near or not any(s["n"] == owner.group(1) for s in file.model["syms"])
+
+    def _is_no_declaration(self, file, number, column):
+        """Whether the name at [column] of line [number] of a script, which its tree holds for no use, is one: what an export hands on
+        (``export { load as other }``, ``import l = load``), or the member that is given another function (``client.save = (x) => x``)."""
+        before = file.line(number)[:column]
+        if re.search(r"\bimport\s+[\w$]+\s*=\s*(?:[\w$]+\s*\.\s*)*$", before) or self._is_put_on(file, number, column):
+            return True
+        at = self.graph._line_start(file.reading, file.source, number)  # skipcq: PYL-W0212
+        return at is not None and self.graph._server("SCRIPTS").is_handed_on(file.path, at + len(before.encode()), self.name)  # skipcq: PYL-W0212
 
     def _python_site(self, file, number, column):
         """The site of a name in a Python file, by what its parser says stands before it."""
@@ -3877,6 +3908,8 @@ class _Rename:
         if self.extension and (site["receiver"] or "").startswith("<new>:"):
             site = dict(site, receiver="<expr>")  # what is made there is a value like another
         edge = self.graph._tree_edge(site, node, self.alone, everyone, everyone)  # skipcq: PYL-W0212
+        if self.kin == "js" and node.scope and "use" in site and site["use"][3] and self.graph._server("SCRIPTS").is_estimated(site, edge):  # skipcq: PYL-W0212
+            edge = None
         if edge is None:
             edge = self.graph.assess(site, node, file.model, caller, self.root, self.alone)
         return edge or OTHER

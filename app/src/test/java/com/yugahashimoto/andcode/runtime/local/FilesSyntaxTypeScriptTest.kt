@@ -432,9 +432,9 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
             "Other.prototype.load = function (x) { return x; };",
             "Other.prototype.show = function () { this.load(2); };",
         )
-        tool("files_rename_symbol", """{"symbol": "Session.save", "file": "$STORE", "line": 1, "new_name": "keep", "dry_run": false}""")
+        rename("Session.save", STORE, 1, "keep")
         assertEquals(sessions.map { it.replace("save(1)", "keep(1)") }, read(APP).lines().drop(2).filter(String::isNotBlank))
-        tool("files_rename_symbol", """{"symbol": "Page.load", "file": "$LEGACY", "line": 2, "new_name": "open", "dry_run": false}""")
+        rename("Page.load", LEGACY, 2, "open")
         assertTrue(read(LEGACY), "this.open(1)" in read(LEGACY) && "this.load(2)" in read(LEGACY))
     }
 
@@ -453,6 +453,90 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
         tool("files_rename_symbol", call)
         assertTrue(read(APP), "theirs.send(1);\nnew Own().post(2);" in read(APP))
     }
+
+    @Test
+    fun `a rename follows a name that an export hands on under another`() {
+        val exports =
+            listOf(
+                "export { load as other };",
+                "export { load as default };",
+                "export {",
+                "  load as several,",
+                "};",
+                "export type { Load as Shape };",
+                "namespace Tools { export import take = load; }",
+            )
+        write(STORE, "export function load(x: number) { return x; }", "export class Load {}")
+        write(BARREL, "import { load, Load } from './store';", *exports.toTypedArray())
+        rename("load", STORE, 1, "fetchAll")
+        rename("Load", STORE, 2, "Loaded")
+        val renamed = exports.map { it.replace(Regex("\\bload\\b"), "fetchAll").replace("{ Load", "{ Loaded") }
+        assertEquals(listOf("import { fetchAll, Loaded } from './store';") + renamed, read(BARREL).trim().lines())
+    }
+
+    @Test
+    fun `a rename asks about a member of what only a type check knows`() {
+        write(STORE, "export class Session { save(x: number) { return x; } }", "export class Draft { save(x: number) { return x; } }")
+        val open =
+            listOf(
+                "all.get('a')!.save(1);",
+                "lib.find('b').save(1);",
+                "Object.assign(session, { a: 1 }).save(1);",
+                "drafts[1].save(1);",
+                "for (const each of drafts) each.save(1);",
+            )
+        write(
+            APP,
+            "import { Session, Draft } from './lib/store';",
+            "import { lib } from 'lib';",
+            "declare const all: Map<string, Session>;",
+            "const session = new Session();",
+            "const drafts = [new Draft()];",
+            "drafts.push(session);",
+            *open.toTypedArray(),
+            "Math.max(1, 2).save(1);",
+        )
+        val reply = tool("files_rename_symbol", """{"symbol": "Session.save", "file": "$STORE", "line": 1, "new_name": "keep"}""")
+        val asked = reply.lines().filter { it.startsWith("  $APP:") }.map { it.substringAfter(": ").substringBefore("  — ") }
+        assertEquals(reply, open, asked)
+        val listed = uses("Session.save", STORE, 1)[APP].orEmpty().map { it.substringBefore(":").toInt() }
+        assertEquals((FIRST_OPEN until FIRST_OPEN + open.size).toList(), listed)
+    }
+
+    @Test
+    fun `what a type has under any name, and what is put on the page's object, is followed`() {
+        write(STORE, "export class Session { save(x: number) { return x; } }", "export class Draft { save(x: number) { return x; } }")
+        write(
+            APP,
+            "import { Session, Draft } from './lib/store';",
+            "declare global { interface Window { session: Session } }",
+            "export function all(by: { [name: string]: Session }) { by['a'].save(1); }",
+            "window.session.save(2);",
+        )
+        assertEquals(listOf("3: calls Session.save in all", "4: calls Session.save"), uses("Session.save", STORE, 1)[APP])
+    }
+
+    @Test
+    fun `a rename takes the member that is given another function along`() {
+        write(STORE, "export class Session { save(x: number) { return x; } }", "export class Draft { save(x: number) { return x; } }")
+        write(
+            APP,
+            "import { Session, Draft } from './lib/store';",
+            "const session = new Session();",
+            "session.save = (x) => x;",
+            "const draft = new Draft();",
+            "draft.save = (x) => x;",
+        )
+        rename("Session.save", STORE, 1, "keep")
+        assertTrue(read(APP), "session.keep = (x) => x;" in read(APP) && "draft.save = (x) => x;" in read(APP))
+    }
+
+    private fun rename(
+        symbol: String,
+        file: String,
+        line: Int,
+        name: String,
+    ) = tool("files_rename_symbol", """{"symbol": "$symbol", "file": "$file", "line": $line, "new_name": "$name", "dry_run": false}""")
 
     /** The outline of [path], without its first line and without the text of each line. */
     private fun outline(
@@ -487,6 +571,7 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
         const val APP = "src/app.tsx"
         const val LEGACY = "src/legacy.js"
         const val DEFINITION = "[definition"
+        const val FIRST_OPEN = 7
         const val REFERENCES = "files_find_references"
         val SOURCE = Regex("""src/\S+\.(?:tsx?|js)""")
         val WITHOUT_TREES = mapOf("ANDCODE_SYNTAX" to "off")

@@ -30,7 +30,10 @@ _OUTSIDE = ("outside",)  # something of the language or of a library: none of it
 _ONE_OF_A_LIST = {"shift", "pop", "at", "find", "findLast"}
 _A_LIST_LIKE_IT = {"slice", "filter", "concat", "reverse", "sort", "splice", "toSorted", "toReversed", "values"}
 _SEVERAL = ("several",)  # beside values of which one is meant, and nothing says which
-_CLOSED, _LIBRARY, _OPEN, _ONE_OF = "closed", "library", "open", "one of"  # what is known of the members a type does not say itself
+_MORE = ("more",)  # beside values that others may be added to: what a list is written with
+_CLOSED, _LIBRARY, _OPEN, _ONE_OF, _ADDED = "closed", "library", "open", "one of", "added"  # what is known of the members a type does not say itself
+# Names of the language whose functions give nothing that they were given: numbers, texts, lists, what waits.
+_GIVES_ITS_OWN = {"Array", "BigInt", "Boolean", "Date", "Math", "Number", "Promise", "RegExp", "String", "Symbol", "console", "parseFloat", "parseInt"}
 # Types of the language that stand for what they are given, and the one that waits for it.
 _SAME_AS = {"Partial", "Required", "Readonly", "NonNullable", "Pick", "Omit", "Awaited", "Extract", "Exclude", "NoInfer"}
 _WAITS = {"Promise", "PromiseLike"}
@@ -305,7 +308,7 @@ def _each(values, take):
     it may be what it was given."""
     found = []
     for value in values:
-        found += [None] if value is None or value == _OUTSIDE else [value] if value == _SEVERAL else take(value)
+        found += [None] if value is None or value == _OUTSIDE else [value] if value in (_SEVERAL, _MORE) else take(value)
     return list(dict.fromkeys(found))
 
 
@@ -373,7 +376,9 @@ def _chained(path, typed, deep):
     names, at = typed[1].split("."), typed[2]
     rows = _row_of(path, at, names[0], "v")
     if not rows:
-        return [None] if names[0] in ("this", "super") or _read(path)["broken"] else [_OUTSIDE]
+        # What a library makes of something may be what it was given, and what is on the page's own object may be put there by the project.
+        unknown = "" in names and names[0] not in _GIVES_ITS_OWN or names[0] in _GLOBAL_OBJECTS and len(names) > 1
+        return [None] if unknown or names[0] in ("this", "super") or _read(path)["broken"] else [_OUTSIDE]
     targets = _of_the_space([target for row in rows for target in _targets(path, row)], "v")
     values = _named_by(targets, lambda target: _value_at(target, deep))
     for name in names[1:]:
@@ -443,6 +448,8 @@ def _member_values(value, name, deep):
     if value[0] == "class" and name == "prototype":
         return [("one", *value[1:])]
     found, more = _members(value, name)
+    if not found and value[0] in ("one", "object"):  # ``{ [name: string]: Session }``
+        found = _members(value, "[]")[0]
     if not found:
         return [_OUTSIDE] if more == _LIBRARY else [None]
     return [each for path, at in found for each in _value_at(("at", path, at), deep)]
@@ -481,7 +488,7 @@ def _together(path, typed, deep):
 
 _MEANT = {
     "none": lambda *_: [_OUTSIDE], "name": _by_name, "of": _chained, "call": _call_of, "arg": _given_to, "super": _above, "made": _made_by_itself,
-    "or": _together, "and": _together,
+    "or": _together, "and": _together, "more": lambda *_: [_MORE],
     "new": lambda path, typed, deep: _each(_means(path, ("of", *typed[1:]), deep), lambda value: _made(value, deep)),
     "make": lambda path, typed, deep: _each(_means(path, typed[1], deep), lambda value: _made(value, deep)),
     "built": lambda path, typed, deep: _each(_means(path, typed[1], deep), lambda value: _built(value, deep)),
@@ -509,7 +516,7 @@ def _inside(value, name):
     """What [value], a module or a namespace, has as [name], as _targets gives it."""
     if value is None or value == _OUTSIDE:
         return [value]
-    if value == _SEVERAL:
+    if value in (_SEVERAL, _MORE):
         return []
     if value[0] == "all":
         return _exported(value[1], name) or [None]
@@ -566,7 +573,7 @@ def _from_above(value, name, seen):
         more = _LIBRARY
     found = []
     for each in _under(value):
-        if each == _SEVERAL:
+        if each in (_SEVERAL, _MORE):
             continue
         if each is None or each == _OUTSIDE:
             more = _OPEN if each is None or more == _OPEN else _LIBRARY
@@ -652,11 +659,13 @@ def _through(path, typed, name):
     found, more = set(), _CLOSED
     values = _means(path, typed)
     for value in values:
-        if value == _SEVERAL:
+        if value in (_SEVERAL, _MORE):
             continue
         rows, known = ([], _OPEN if value is None else _LIBRARY) if value is None or value == _OUTSIDE else _members(value, name)
         found.update(rows)
         more = known if more == _CLOSED or known == _OPEN else more
+    if _MORE in values and more != _OPEN:
+        return found, _ADDED if found else _OPEN
     return found, _ONE_OF if found and _SEVERAL in values else more
 
 
@@ -674,11 +683,23 @@ def level(site, candidate, peers):
     return _asked(_level, site, candidate, peers)
 
 
+def is_handed_on(path, at, name):
+    """Whether the [name] at the byte [at] of the file [path] is what an export of that file hands on of its own names: ``export { load as other }``."""
+    said = _read(path)
+    return said is not None and any(row[0] == at and row[1] == name and not row[2] for row in said["named"])
+
+
 def is_settled(site):
     """Whether declarations of the project are found for the use [site], and nothing that it is called on is unknown: what [level] says then is no
     estimate of the line patterns."""
     said = _asked(_meaning, site)
     return said is not None and bool(said[0]) and said[1] == _CLOSED
+
+
+def is_estimated(site, level):
+    """Whether the [level] of the use [site] of a member rests on what nothing says the type of: a rename asks there as it does without a tree."""
+    said = _asked(_meaning, site)
+    return said is None or said[1] in (_OPEN, _ADDED) or not said[0] and level != 0
 
 
 def is_by_its_own_name(site):
@@ -760,12 +781,21 @@ def _level(site, candidate, peers):
         return _level_of_a_stand_in(site, candidate)
     found, more, how = _meaning(site)
     if any((candidate.path, place) in found for place in _alike(candidate.path, at)):
-        return 2 if more == _ONE_OF and len(found) > 1 else 3
+        return _of_what_is_found(found, more, peers)
     if how == "short" and _holder_of(candidate.path, at) is not None:
         return 1
     if found:
-        return 0 if how == "asked" else _akin(candidate.path, at, found)  # an entry of an object is one more of what overrides
+        akin = 0 if how == "asked" else _akin(candidate.path, at, found)  # an entry of an object is one more of what overrides
+        return max(akin, 1) if more == _ADDED and _holder_of(candidate.path, at) is not None else akin
     return _level_unsaid(site, candidate, at, peers, more, how)
+
+
+def _of_what_is_found(found, more, peers):
+    """How sure a use is of each of [found]: less where one of several is meant, and where what is put into a list later may have another of [peers]."""
+    if more != _ADDED:
+        return 2 if more == _ONE_OF and len(found) > 1 else 3
+    places = [(peer.path, _place_of(peer)) for peer in peers]
+    return 1 if any(at is not None and (path, at) not in found and _holder_of(path, at) is not None for path, at in places) else 2
 
 
 def _level_of_a_stand_in(site, candidate):
