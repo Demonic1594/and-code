@@ -159,6 +159,8 @@ abstract class FilesMcpScriptHarness {
                             "spec = importlib.util.spec_from_file_location('m', r'''${script.absolutePath}''')",
                             "m = importlib.util.module_from_spec(spec)",
                             "spec.loader.exec_module(m)",
+                            // The test's own folders stand for the workspace, which is read without asking.
+                            "m.ACCESS.WORKSPACE = r'''${folder.root.canonicalPath}'''",
                         ) + lines
                     ).joinToString("\n", postfix = "\n"),
                 )

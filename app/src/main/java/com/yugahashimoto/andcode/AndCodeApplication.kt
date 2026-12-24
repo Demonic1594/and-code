@@ -49,6 +49,7 @@ import com.yugahashimoto.andcode.di.appModule
 import com.yugahashimoto.andcode.di.viewModelModule
 import com.yugahashimoto.andcode.feature.access.AndroidNativeAccessCardText
 import com.yugahashimoto.andcode.feature.access.FileNativeAccessRules
+import com.yugahashimoto.andcode.feature.access.FilesAccessBridge
 import com.yugahashimoto.andcode.feature.access.NativeAccessService
 import com.yugahashimoto.andcode.feature.actions.ProjectActionsFileReader
 import com.yugahashimoto.andcode.feature.agentchat.AgentChatBridge
@@ -1114,6 +1115,7 @@ class AndCodeApplication : Application() {
                 text = AndroidNativeAccessCardText(this),
                 scope = applicationScope,
             )
+        bridgeRootfs.forEach { rootfs -> applicationScope.launch { FilesAccessBridge(rootfs, nativeAccess).run(scheduleBridgeActive) } }
         val guestHostFile: (String) -> File? = { path ->
             WorkspaceFolders.hostDirectory(null, guestWorkspace, path, DeviceStorage.mounts())
         }

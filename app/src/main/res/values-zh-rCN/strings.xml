@@ -2382,10 +2382,11 @@
     <string name="deny_always">始终拒绝</string>
     <string name="native_access_tool_install_apk">安装 APK</string>
     <string name="native_access_tool_watch_file">监视文件的更改</string>
+    <string name="native_access_tool_read_files">读取和搜索文件</string>
     <string name="native_access_tool_any">任何 AndCode 工具</string>
     <string name="native_access_card_always_scope">“始终允许”和“始终拒绝”适用于：%1$s</string>
     <string name="native_access_title">原生工具访问</string>
-    <string name="native_access_caption">这些规则控制着 /workspace 之外哪些路径可以被 AndCode 的自有工具（APK 安装、文件监听）访问。当某个路径未被任何规则覆盖时，聊天窗口会向您询问。拒绝规则优先于允许规则。AndCode 的自有文件夹永远无法被访问。</string>
+    <string name="native_access_caption">这些规则控制着 /workspace 之外哪些路径可以被 AndCode 的自有工具（读取和搜索文件、APK 安装、文件监听）访问。当某个路径未被任何规则覆盖时，聊天窗口会向您询问。拒绝规则优先于允许规则。AndCode 的自有文件夹永远无法被访问。</string>
     <string name="native_access_denied">已拒绝</string>
     <string name="native_access_allowed">已允许</string>
     <string name="native_access_empty">目前尚无规则。请对批准请求选择“始终允许”或“始终拒绝”，或者在上面添加一条规则。</string>

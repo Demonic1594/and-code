@@ -190,4 +190,53 @@ class NativeAccessServiceTest {
             assertFalse(group.owns("opencode-permission"))
             assertEquals(AccessEffect.DENY, rules.rules.value.single().effect)
         }
+
+    private val builds = listOf("a.txt", "b.txt").map { AccessTarget("/root/builds/$it") }
+
+    @Test
+    fun `the paths of one call are asked about with one card for their folder`() =
+        runTest {
+            val access = service()
+            assertTrue(access.checkAll(NativeTool.READ_FILES, builds, "chat-1") is AccessCheck.Pending)
+            assertTrue(access.checkAll(NativeTool.READ_FILES, builds.reversed(), "chat-1") is AccessCheck.Pending)
+            runCurrent()
+            val card = activity.raised.single().first
+            assertEquals(listOf("/root/builds", "/root/builds/**"), card.patterns)
+            access.respond(card.id, PermissionResponse.ONCE)
+            assertEquals(AccessCheck.Allowed, access.checkAll(NativeTool.READ_FILES, builds, "chat-1"))
+            assertTrue("once only", access.checkAll(NativeTool.READ_FILES, builds, "chat-1") is AccessCheck.Pending)
+        }
+
+    @Test
+    fun `always on a folder's card covers what is in it and no more`() =
+        runTest {
+            val access = service()
+            val folder = listOf(AccessTarget("/root/builds", folder = true))
+            access.checkAll(NativeTool.READ_FILES, folder, "chat-1")
+            runCurrent()
+            access.respond(activity.raised.single().first.id, PermissionResponse.ALWAYS)
+            assertEquals(listOf(AccessRule(NativeTool.READ_FILES.id, "/root/builds/**", AccessEffect.ALLOW)), rules.rules.value)
+            assertEquals(AccessCheck.Allowed, access.checkAll(NativeTool.READ_FILES, folder + builds, "chat-1"))
+            assertTrue(access.checkAll(NativeTool.READ_FILES, listOf(AccessTarget("/root/notes.txt")), "chat-1") is AccessCheck.Pending)
+        }
+
+    @Test
+    fun `one refused path refuses the call and nothing is asked`() =
+        runTest {
+            val access = service()
+            rules.save(AccessRule(NativeAccessPolicy.ANY_TOOL, "/root/builds/b.txt", AccessEffect.DENY))
+            assertTrue(access.checkAll(NativeTool.READ_FILES, builds, "chat-1") is AccessCheck.Denied)
+            // They share only a folder that also holds AndCode's own.
+            val apart = listOf(AccessTarget("/root/a/x"), AccessTarget("/root/b/x"))
+            assertTrue(access.checkAll(NativeTool.READ_FILES, apart, "chat-1") is AccessCheck.Denied)
+            runCurrent()
+            assertTrue(activity.raised.isEmpty())
+        }
+
+    @Test
+    fun `without a known chat a read is sent to the agent's own tool`() =
+        runTest {
+            val refused = service().checkAll(NativeTool.READ_FILES, builds, null)
+            assertTrue((refused as AccessCheck.Denied).message.contains("your own read tool"))
+        }
 }
