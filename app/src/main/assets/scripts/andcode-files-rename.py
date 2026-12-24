@@ -115,6 +115,37 @@ _ABOVE = {
     **dict.fromkeys(("Int", "Long", "Short", "Byte", "Float", "Double"), {"Number", "Comparable"}),
     "StateFlow": {"SharedFlow", "Flow"}, "MutableStateFlow": {"StateFlow", "MutableSharedFlow", "SharedFlow", "Flow"}, "SharedFlow": {"Flow"}, "MutableSharedFlow": {"SharedFlow", "Flow"},
 }
+# Functions that Kotlin itself declares for its own types and that a project may declare again for another one: ``fun JsonArray?.orEmpty()``.
+_KOTLINS_OWN = frozenset(
+    "addAll addSuppressed all also any append appendBytes appendElement appendRange appendText appendln apply asCollection asIterable asList asReversed "
+    "asSequence associate associateBy associateByTo associateTo associateWith associateWithTo average binarySearch binarySearchBy buffered bufferedReader "
+    "bufferedWriter byteInputStream capitalize chunked chunkedSequence clear coerceAtLeast coerceAtMost coerceIn collect collectLatest combine "
+    "commonPrefixWith commonSuffixWith compareTo component1 component2 concatToString contains containsAll containsKey containsMatchIn contentEquals "
+    "copyInto copyRecursively copyTo count days debounce decapitalize decodeToString deleteRecursively distinct distinctBy distinctUntilChanged downTo drop "
+    "dropLast dropLastWhile dropWhile elementAt elementAtOrElse elementAtOrNull encodeToByteArray endsWith fill filter filterIndexed filterIndexedTo "
+    "filterIsInstance filterIsInstanceTo filterKeys filterNot filterNotNull filterNotNullTo filterNotTo filterTo filterValues find findAnyOf findLast "
+    "findLastAnyOf first firstOrNull flatMap flatMapIndexed flatMapLatest flatMapTo flatten flowOn fold foldIndexed foldRight foldRightIndexed foldTo "
+    "forEach forEachIndexed forEachLine format get getOrDefault getOrElse getOrNull getOrPut getValue groupBy groupByTo groupingBy hours ifBlank ifEmpty "
+    "indexOf indexOfAny indexOfFirst indexOfLast indices intersect invariantSeparatorsPath invoke isBlank isEmpty isNotBlank isNotEmpty isNullOrBlank "
+    "isNullOrEmpty isWhitespace iterator joinTo joinToString last lastIndex lastIndexOf lastIndexOfAny lastOrNull launchIn let lineSequence lines lowercase "
+    "map mapIndexed mapIndexedNotNull mapIndexedNotNullTo mapIndexedTo mapKeys mapKeysTo mapNotNull mapNotNullTo mapTo mapValues mapValuesTo matches max "
+    "maxBy maxByOrNull maxOrNull maxWith maxWithOrNull microseconds milliseconds min minBy minByOrNull minOrNull minWith minWithOrNull minus minusAssign "
+    "minutes nameWithoutExtension nanoseconds none normalize onCompletion onEach onEachIndexed onFailure onStart onSuccess orEmpty padEnd padStart "
+    "partition plus plusAssign prependIndent printWriter putAll random randomOrNull rangeTo rangeUntil readBytes readLines readText reader recover reduce "
+    "reduceIndexed reduceIndexedOrNull reduceOrNull reduceRight reduceRightIndexed reduceRightIndexedOrNull reduceRightOrNull reduceTo regionMatches "
+    "relativeTo relativeToOrNull relativeToOrSelf removeAll removeFirst removeFirstOrNull removeLast removeLastOrNull removePrefix removeRange removeSuffix "
+    "removeSurrounding repeat replace replaceAfter replaceAfterLast replaceBefore replaceBeforeLast replaceFirst replaceIndent replaceIndentByMargin "
+    "replaceRange requireNoNulls resolve resolveSibling retainAll reverse reversed reversedArray rotateLeft rotateRight run runCatching runningFold "
+    "runningFoldIndexed runningReduce runningReduceIndexed scan scanIndexed seconds set setValue shareIn shuffle shuffled single singleOrNull slice "
+    "sliceArray sort sortBy sortByDescending sortDescending sortWith sorted sortedArray sortedArrayDescending sortedArrayWith sortedBy sortedByDescending "
+    "sortedDescending sortedWith split splitToSequence stackTraceToString startsWith stateIn step subSequence substring substringAfter substringAfterLast "
+    "substringBefore substringBeforeLast subtract sum sumBy sumByDouble sumOf take takeIf takeLast takeLastWhile takeUnless takeWhile titlecase to "
+    "toBigDecimal toBigDecimalOrNull toBigIntegerOrNull toBoolean toBooleanArray toBooleanStrict toBooleanStrictOrNull toByte toByteArray toByteOrNull "
+    "toCharArray toCollection toDouble toDoubleArray toDoubleOrNull toDuration toFloat toFloatArray toFloatOrNull toHashSet toHexString toInt toIntArray "
+    "toIntOrNull toList toLong toLongArray toLongOrNull toMap toMutableList toMutableMap toMutableSet toPattern toRegex toSet toShort toShortArray "
+    "toShortOrNull toSortedMap toSortedSet toString toTypedArray transform trim trimEnd trimIndent trimMargin trimStart union until unzip uppercase use "
+    "useLines walk walkBottomUp walkTopDown windowed windowedSequence withDefault withIndex writeBytes writeText writer zip zipWithNext".split()
+)
 # Functions of Kotlin that run a block on an object, which has the first word for the block's calls: by what the object is.
 _BLOCKS_ON = {
     "buildList": "MutableList", "buildMap": "MutableMap", "buildSet": "MutableSet", "buildString": "StringBuilder",
@@ -493,6 +524,20 @@ def _runs_its_code_on(head):
         return None
     bound = re.search(rf"\b{re.escape(found.group(found.lastindex))}\s*:\s*([\w$.]+)", found.group(1) or "") if found.re is _KOTLIN_ON else None
     return _words_of(bound.group(1) if bound else found.group(found.lastindex))
+
+
+def _count_of_values(file, at):
+    """How many values the call of Kotlin whose name begins at [at] gives, a block after its brackets among them; None for no call."""
+    called = re.compile(r"`?[\w$]+`?\s*(?:<[\w\s,.?<>*]*>\s*)?([({])").match(file.masked, at)
+    if called is None:
+        return None
+    opened = called.start(1)
+    closed = file.closed_at(opened)
+    if called.group(1) == "{":
+        return 1
+    block = re.compile(r"[ \t]*\{").match(file.masked, closed + 1) is not None
+    given = file.text[opened + 1 : closed].rstrip()
+    return bool(given) + _flat(file.masked[opened + 1 : closed]).count(",") - given.endswith(",") + block
 
 
 def _extended_by(heads):
@@ -2494,6 +2539,7 @@ class _Rename:
         self._asked_in = {}  # the path of a file -> see _asked_classes
         self._aboves = {}  # the key of a class -> those of itself and of every one it stands on
         self._belows = {}  # the key of a class -> every one below it
+        self._named = {}  # the name of a class -> on how many lines it is named
         self._bodies = {}  # see _body_of
         self._imported = {}  # see _named_in_an_import
         self._ours = {}  # see _is_ours
@@ -3807,8 +3853,10 @@ class _Rename:
         return any((other if known is one else one).key in self._it_and_above(each) for each in self._belows[known.key])
 
     def _times_named(self, node):
-        """On how many lines of the project the name of the class [node] stands: what is below it is found by going through those."""
-        return sum(map(len, self.family.bases.lines_with(node.name).values()))
+        """On how many lines of the project the class [node] is named: what is below it is found by going through those."""
+        if node.name not in self._named:
+            self._named[node.name] = self.family.bases.times_named(node.name)
+        return self._named[node.name]
 
     def _it_and_above(self, node):
         """The keys of the class [node] and of those of the project that it stands on."""
@@ -4198,13 +4246,18 @@ class _Rename:
         extended = self._extended_class()
         if extended is None or site["receiver"] == "this":
             return None
-        read = self.graph._receiver_type(site["reading"], site["use"]) if "use" in site else None  # skipcq: PYL-W0212
-        declared = read or site["receiver"].partition("<new>:")[2] or file.model["vars"].get(site["receiver"])
+        read, declared = self._declared_there(file, site)
         if declared is None or read and any(read == name for name, _, _ in site["reading"]["own"]):
-            return (UNSURE, "nothing says what it is called on") if self.rivals else None
+            return (UNSURE, "nothing says what it is called on") if self.rivals or self.name in _KOTLINS_OWN else None
         if self._is_one_of(declared, extended, file):
             return None
         return (OTHER, "") if read and self._defined(extended) and not self._defined(read) else (UNSURE, f"it is called on a {declared}")
+
+    def _declared_there(self, file, site):
+        """(the class that the tree reads for what the use [site] is called on, the one that anything says of it), each None where nothing does."""
+        read = self.graph._receiver_type(site["reading"], site["use"]) if "use" in site else None  # skipcq: PYL-W0212
+        cast = re.search(r"\bas\??\s+(?:\w+\.)*(\w+)(?:<[^()]*>)?\??\s*\)\s*\??\.\s*$", site["text"][: site["at"]])  # ``(it as? Page).size()``
+        return read, read or (cast.group(1) if cast else "") or site["receiver"].partition("<new>:")[2] or file.model["vars"].get(site["receiver"])
 
     def _is_one_of(self, declared, extended, file):
         """Whether a value [declared] so in [file] is one of the class [extended], of the project or of Kotlin itself."""
@@ -4264,9 +4317,25 @@ class _Rename:
         if site["receiver"] == "super" and self._has_it(around) and self._above_is_outside(around):
             self.handed = self.handed or (file.path, site["line"], around.label)
             return OTHER, ""
-        if self._has_it(around):
-            return self._in_one_that_has_it(around)
-        return self._in_one_without_it(file, site, around)
+        if not self._has_it(around):
+            return self._in_one_without_it(file, site, around)
+        if site["receiver"] is None and file.lang == "kotlin" and self._means_one_further_out(file, site, caller):
+            return UNSURE, "the nearest one of the name does not take as much as it is given there"
+        return self._in_one_that_has_it(around)
+
+    def _means_one_further_out(self, file, site, caller):
+        """Whether a call of Kotlin by the name alone may be of another one, of a class further out or of none, as those of what is renamed have
+        not as many parameters as it gives values."""
+        outer = {(each.path, each.label) for each in [*self._classes_around(file, caller)][1:]}
+        if not any(not node.scope or (node.path, node.scope) in outer for node in self.rivals):
+            return False
+        given = _count_of_values(file, site["offset"] if "offset" in site else file.offset(site["line"], site["at"]))
+        return given is not None and all(self._count_of_parameters(node) != given for node in self.family.nodes)
+
+    def _count_of_parameters(self, node):
+        """How many parameters the function [node] of Kotlin has; None where that is not seen."""
+        file = self._file_of(node)
+        return _count_of_values(file, file.offset(node.line, max(0, self._declared_at(file, node.line))))
 
     def _in_one_without_it(self, file, site, around):
         """The verdict on such a use in the class [around] of the [file], which has none of the family's."""
@@ -4543,7 +4612,27 @@ class _Rename:
         if not claims:  # nothing around it has the name: what the file imports may
             how = self._imports_it(file) if self.target.scope else ""
             return None if not how else (UNSURE, _BROUGHT) if how == "perhaps" else (EXACT, "")
-        return (EXACT, "") if any((path, held[1]) in self.family.rows for path, _, held in claims) else (OTHER, "")
+        ours = self._are_ours(claims)
+        if not self._takes_what_is_given(file, site, claims) and self._is_further_on(file, site, ours):
+            return UNSURE, "the nearest one of the name does not take as much as it is given there"
+        return (EXACT, "") if ours else (OTHER, "")
+
+    def _are_ours(self, claims):
+        return any((path, held[1]) in self.family.rows for path, _, held in claims)
+
+    def _is_further_on(self, file, site, ours):
+        """Whether something besides the nearest has the name where the use [site] stands: what is renamed where that is not [ours], another where it is."""
+        if self.rivals if ours else not self.target.scope:
+            return True
+        found = self.graph._on_chain_time(lambda: list(self.graph._claims(file.path, file.reading, site["use"][1], self.name)))  # skipcq: PYL-W0212
+        return any(claims is None or self._are_ours(claims) != ours for claims in found[1:])
+
+    @staticmethod
+    def _takes_what_is_given(file, site, claims):
+        """Whether one of the functions of Kotlin that the [claims] are of has as many parameters as the call [site] gives values; True for no call."""
+        given = _count_of_values(file, file.offset(site["line"], site["at"]))
+        kinds = {held[2] for _, _, held in claims}
+        return given is None or not kinds <= {"function", "method"} or any(given == len([each for each in held[4].split(",") if each]) for _, _, held in claims)
 
     def _class_around(self, file, caller):
         """The innermost class around the definition [caller], as a node; None where there is none."""
@@ -4776,6 +4865,22 @@ def _modifiers(target):
     return before
 
 
+def _refuse_override(rename):
+    """Raises where the renamed method says that it overrides one, and that is not one that is renamed with it."""
+    target = rename.target
+    if target.lang == "kotlin" and not target.member:
+        raise S.ToolError(
+            f"{target.label} ({_label(target.path)}:{target.line}) overrides a method of what the object without a name around it stands on. "
+            "Rename that method, which takes this one along, where a class of the project declares it; where none does, it has to keep its name"
+        )
+    if target.member and rename.kin in TYPED and not rename.family.overrides:
+        stands = ", ".join(sorted(rename.family.outside)) or "a class outside the project"
+        raise S.ToolError(
+            f"{target.label} ({_label(target.path)}:{target.line}) overrides a method that no class of the project declares ({stands}): "
+            "renamed, it would override nothing"
+        )
+
+
 def _refuse_name(graph, rename):
     """Raises where the name cannot be renamed, or the new one cannot be one, whatever its uses are."""
     target, new = rename.target, rename.new
@@ -4786,12 +4891,8 @@ def _refuse_name(graph, rename):
     before = _modifiers(target)
     if target.lang == "kotlin" and _KOTLIN_OPERATORS.search(before):
         raise S.ToolError(f"{target.name} is an operator: Kotlin calls it by a sign or a form of the language, not only by its name")
-    if target.member and rename.kin in TYPED and _OVERRIDE.search(before) and not rename.family.overrides:
-        stands = ", ".join(sorted(rename.family.outside)) or "a class outside the project"
-        raise S.ToolError(
-            f"{target.label} ({_label(target.path)}:{target.line}) overrides a method that no class of the project declares ({stands}): "
-            "renamed, it would override nothing"
-        )
+    if _OVERRIDE.search(before):
+        _refuse_override(rename)
 
 
 def _also(args):

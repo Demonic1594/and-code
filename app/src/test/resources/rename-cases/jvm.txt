@@ -4379,3 +4379,62 @@ class App {
     }
 }
 
+
+#### Kotlin: a call goes on to the function that takes what it is given
+$ {"file": "app/Tracker.kt", "symbol": "Tracker.release", "line": 4}
+---- app/Tracker.kt
+package app
+
+class Tracker {
+    private fun release(tag: String) = tag
+
+    inner class Lease {
+        fun release() = release("a")
+    }
+
+    fun other() = release("b")
+}
+???? asks about
+app/Tracker.kt:7
+
+#### Kotlin: a function that Kotlin has for its own types as well
+$ {"file": "app/Json.kt", "symbol": "orEmpty", "line": 3}
+---- app/Json.kt
+package app
+
+private fun JsonArray?.orEmpty(): List<Any> = this?.toList() ?: emptyList()
+
+fun one(x: Any?) = (x as? JsonArray).orEmpty()
+
+fun two(list: JsonArray?) = list.orEmpty()
+
+fun three(x: Field) = x.content.orEmpty()
+???? asks about
+app/Json.kt:9
+
+#### Kotlin: a function of an object overrides one of a library, at the top of a file
+$ {"file": "app/Cache.kt", "symbol": "sizeOf", "line": 6}
+---- app/Cache.kt
+package app
+
+import android.util.LruCache
+
+val cache = object : LruCache<String, Int>(3) {
+    override fun sizeOf(key: String, value: Int): Int = value
+}
+!!!! refuses
+overrides a method of what the object without a name around it stands on
+
+#### Kotlin: a function of an object overrides one of a library, in a function
+$ {"file": "app/Cache.kt", "symbol": "sizeOf", "line": 6}
+---- app/Cache.kt
+package app
+
+import android.util.LruCache
+
+fun make() = object : LruCache<String, Int>(3) {
+    override fun sizeOf(key: String, value: Int): Int = value
+}
+!!!! refuses
+overrides a method that no class of the project declares
+

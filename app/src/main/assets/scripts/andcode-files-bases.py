@@ -592,6 +592,14 @@ class Bases:
         self._look_for([name])
         return self._where[name]
 
+    def times_named(self, name):
+        """On how many lines of the project [name] stands, or another name that one of those gives the same class: ``parser=_PlistParser``
+        has the search for what is below that class go through each line with ``parser``."""
+        lines = [(path, number, text) for path, found in self.lines_with(name).items() for number, text in found.items() if _GIVES_A_NAME.search(text)]
+        others = {each for path, number, text in lines for each in self._other_names(path, text, re.escape(name)) if self._goes_by_it(path, number, text, each)} - {name}
+        self._look_for(sorted(others))
+        return sum(len(found) for each in (name, *others) for found in self._where[each].values())
+
     def at(self, path, number):
         """(the innermost class around line [number] of the file [path], None for none; whether the line stands right in it, in no function)."""
         around = [each for each in self.model_of(path).get("syms", ()) if each["s"] <= number <= (each["e"] or 0)]
