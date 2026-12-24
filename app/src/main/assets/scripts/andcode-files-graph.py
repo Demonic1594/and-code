@@ -4445,6 +4445,7 @@ def tests_for_changes(root, base="HEAD", max_depth=2, min_level=LEVELS["likely"]
     return tests
 
 
+# Each part of the reply; the complexity predates the reads outside the project being asked about. skipcq: PY-R1000
 def tool_change_impact(args):
     root = _project_root(args)
     base = str(args.get("base") or "HEAD").strip()

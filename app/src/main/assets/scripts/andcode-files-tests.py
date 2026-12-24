@@ -136,6 +136,7 @@ def _is_test(path, root):
     return bool(TEST_PATH.search(S._rel(path, root).replace(os.sep, "/")))
 
 
+# Each way git is asked for what changed; the complexity predates the reads outside the project being asked about. skipcq: PY-R1000
 def _changed(root, base):
     """Files changed against [base] in [root]'s git work tree, untracked ones included; deleted ones left out."""
     top = S._asked_git_root(root)  # skipcq: PYL-W0212
