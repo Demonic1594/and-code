@@ -17,7 +17,7 @@ OpenCode本体はフォークしない。アプリ専用ストレージ内へLin
 - 一時領域への展開と、成功後だけ本番環境へ切り替えるインストール
 - Alpine内へのGit、Bash、curl、OpenSSH client、CA証明書、ripgrep、libstdc++導入
 - uvとuvxの導入（仮想環境が1つのパッケージキャッシュを共有するPythonパッケージマネージャー。Alpineにはmusl版、Debianにはglibc版）
-- 構文木のパッケージの導入（ファイルサーバーがKotlinの定義を構文木から読むための`tree-sitter`とKotlinの文法。Alpineにはmusl版、Debianにはglibc版）
+- 構文木のパッケージの導入（ファイルサーバーがKotlinの定義を構文木から読むための`tree-sitter`とその文法。Alpineにはmusl版、Debianにはglibc版）
 - `127.0.0.1:4097`限定のOpenCodeサーバー起動
 - Foreground Serviceによるセットアップ・起動・停止・稼働監視・自動復旧
 - 未導入、導入中、起動中、停止中、稼働中、破損、未対応ABIの状態管理
@@ -264,6 +264,7 @@ OpenCodeがOAuthの `auto` 方式を返した場合、Androidはブラウザを�
 組み込みの `and-code-*` サーバーは、どのエージェントにも `/usr/local/bin/andcode-mcp-lazy <サーバー>` として登録する（Codex は `command` と `args` の `-c` 上書き）。エージェントはチャットごとに全サーバーを起動するので、以前は使われないサーバーにも Python が1つずつ立ち上がっていた。
 
 - `andcode-mcp-lazy` は bash のスタブで、`initialize`・`tools/list`・`ping` と、サーバーが持たない `prompts/list` などには自分で答える。答えはサーバー本体に一度だけ聞いて `~/.cache/and-code/mcp-lazy/` に保存し、キーはサーバーと同じフォルダの `andcode-*.py` すべてのチェックサム（アプリ更新でサーバー本体か、`and-code-files` が読み込むモジュールのような隣のスクリプトが変われば聞き直す）。`id` と `protocolVersion` はクライアントの値に差し替える
+- ゲストのスクリプトのコンパイル済みコードは、Python自身がスクリプトの隣の `/usr/local/bin/__pycache__` に置く。Pythonはそこにあるものを実行するので、スクリプトを書き換えられる者だけが書ける場所に限り、`~/.cache` のようなキャッシュ用フォルダには置かない。アプリはスクリプトを入れ直すたび（アプリの起動ごとと、ローカル環境の準備のとき）にこのフォルダを消す（`deleteCompiledGuestScripts`）。元のファイルと照合しない印の付いた `.pyc` を置かれても、フォルダを消せるかぎり、スクリプトと同じく次に入れ直すときまでしか残らない
 - それ以外の要求（ふつうは最初の `tools/call`）が来たら `exec` で本体の `python3 -I` に置き換わり、その要求を最初の1行として渡してから標準入力をそのまま読ませる。以後は間に何も挟まらない。読み取りに自信のない行（`id` がオブジェクト、`method` が2つあるなど）も本体に回す
 - 待機時のメモリは本体の Python が約17〜24MB、スタブが約4MB（x86_64で計測）
 - サーバー名・ツール名・登録は変わらないので、ツール名で動くアプリ側の処理（`AgentMessages` など）や権限設定はそのまま。考え方は developit/mcp-later（MIT、`THIRD_PARTY_NOTICES.md`）から。複数サーバーを1プロセスに束ねる方式（TBXark/mcp-proxy、lazy-mcp）は、ツール名が変わる・チャット間で状態を共有する・1つの不具合で全部止まる・HTTP 転送が要る、という理由で採らなかった
@@ -389,19 +390,22 @@ import できるとき、Kotlinファイルの定義を行パターンでなく�
 
 - **導入元**: どの配布版にもパッケージがなく、PyPIには電話のゲスト（Alpine arm64）向けのビルドがなく、
   1つのCPython向けにビルドしたwheelは別のバージョンでは読めないため、このリポジトリのCI
-  （`.github/workflows/file-tools-deps.yml`）がsdistからビルドする。`file-tools-deps-vN` タグの
-  プリリリースに、ゲストごとのアーカイブ（AlpineとDebian、arm64とx86_64、各約1 MB）が添付される。
+  （`.github/workflows/file-tools-deps.yml`）がPyPIとcrates.ioのソースからビルドする。`file-tools-deps-vN` タグの
+  プリリリースに、ゲストごとのアーカイブ（AlpineとDebian、arm64とx86_64、各約2.5 MB）が添付される。
   tree-sitter 0.27.0 はCPython 3.11から3.15のそれぞれ向けに、文法は安定版ABI向けに1つ。
+  同じアーカイブには、Java、Python、JavaScript、TypeScript、Go、Rust、C、C++、C#の文法も含まれる。
+  ファイルサーバーは、現時点ではこれらを使用していない。
 - **導入**: 初回セットアップのパッケージ導入に、tgrepやuvと同じ形のベストエフォートのステップが続く
   （`GuestSearchTools.kt`）。アーカイブをダウンロードしてSHA-256で照合し、`/usr/local/lib/andcode/syntax`
   に展開する。バージョン、リリース、4つのダイジェストはアプリに固定されている。
 - **あとから補う**: このパッケージが導入に加わる前にセットアップされた環境や、ダウンロードが
   スキップされた環境は、アプリ起動時のチェック（`GuestToolUpdate.kt`）がアーカイブの最後のファイルを
-  見て、tgrepやuvと同じようにあとから導入する。
+  見て、tgrepやuvと同じようにあとから導入する。古いバージョンのパッケージが入っている環境にも、このチェックが
+  新しいバージョンを導入する。
 - **無いとき**: Pythonがどちらかのパッケージをimport できなければ、ファイルサーバーは従来どおり
   行パターンでKotlinを読む。`ANDCODE_SYNTAX=off` で構文木による読み取りを止められ、
   `ANDCODE_SYNTAX_HOME` で別のフォルダを指せる。
-- **サイズ**: 約5 MB（CPython 5つぶんのバインディングと文法）。ランタイム環境の `/usr` の中で、キャッシュではない
+- **サイズ**: 約20 MB（CPython 5つぶんのバインディングと10の文法）。ランタイム環境の `/usr` の中で、キャッシュではない
   （ストレージ画面の「空にする」の対象にはならない。環境を作り直せば消え、また導入される）。
 - **AntigravityのDebian環境にも入る**。同じステップがその導入の末尾に置かれ、起動時チェックも見る。Debian 12の
   Python 3.11は`cp311`を読む。言語サーバーと違い、配布パッケージに依存しないため。

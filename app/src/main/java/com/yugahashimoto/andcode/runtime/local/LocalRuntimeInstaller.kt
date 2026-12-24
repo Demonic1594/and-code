@@ -1036,6 +1036,7 @@ class LocalRuntimeInstaller(
                 (assetName, scriptName) ->
             context.assets.open("scripts/$assetName").use { input -> replaceGuestScript(rootfs, "usr/local/bin/$scriptName", input) }
         }
+        deleteCompiledGuestScripts(rootfs)
     }
 
     private fun copyCaCertificates(
