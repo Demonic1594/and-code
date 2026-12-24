@@ -136,6 +136,7 @@ _BLOCKS_WITH = {
 _PLAIN_BLOCKS = set("catch collect collectLatest execute lazy measureTime measureTimeMillis onClick onCompletion onSuccess onFailure post postDelayed runCatching runOnUiThread submit "
                     "suspendCancellableCoroutine suspendCoroutine synchronized thread use withLock withPermit withReentrantLock".split())
 # What the blocks of coroutines, flows and lazy lists of Compose bring in, whatever function they are given to.
+_BROUGHT = "the import may bring in another one of the name"
 _BLOCK_METHODS = {"async", "awaitClose", "cancel", "emit", "emitAll", "ensureActive", "item", "items", "itemsIndexed", "launch", "send", "stickyHeader", "trySend", "yield", "yieldAll"}
 _LABEL = re.compile(r"\b(this|super|return|break|continue)(?:<[^<>]*>)?@$")
 _OVERRIDE = re.compile(r"\boverride\b|@Override\b|@override\b")
@@ -1348,6 +1349,8 @@ class _Family:
     def has_it(self, node):
         """How sure it is that what an object of the class [node] has of the name is the renamed method, OTHER where it is not, by the
         class that comes first of those it stands on; None where none of the project's is seen to have one."""
+        if self.static and node.lang == "java" and all(sure != UNSURE for _, sure in self.above(node)[0]):
+            return self._of_all(node)
         if self._declared(node):
             return max(self.rows.get((node.path, symbol["s"]), OTHER) for symbol in self._declared(node))
         above = self.above(node)[0]
@@ -1358,6 +1361,21 @@ class _Family:
             return UNSURE
         first = next((each for each in self.bases.in_order(node)[1:] if self._declared(each)), None)
         return None if first is None else self.has_it(first)
+
+    def _of_all(self, node):
+        """The same of a static method for the Java class [node], which has those of what it stands on besides its own, but for one that
+        its own hides, as that takes the same: UNSURE where not all of them are renamed. None for no class that has any."""
+        said = {}
+        for each in self.bases.in_order(node):
+            for symbol in self._declared(each):
+                said.setdefault(self._takes(each.path, symbol["s"]), self.rows.get((each.path, symbol["s"]), OTHER))
+        return None if not said else UNSURE if OTHER in said.values() and set(said.values()) != {OTHER} else min(said.values())
+
+    def _takes(self, path, line):
+        """The types of what the Java method in the [line] of the file [path] takes, as they are written."""
+        text = "\n".join((S._read_text(path) or "").split("\n")[line - 1 : line + 20])  # skipcq: PYL-W0212
+        found = re.search(rf"(?<![\w$]){re.escape(self.target.name)}\s*(?=\()", text)
+        return tuple(re.sub(r"@[\w.]+(?:\([^()]*\))?\s*|\bfinal\s+", "", given).rpartition(" ")[0].strip() for given in _given(text[found.end() :])) if found else None
 
     def unseen_above(self, node):
         """The names of the project's that the class [node] stands on, whatever is between, and that are not seen to be a class."""
@@ -1469,6 +1487,7 @@ class _Rename:
         self._named = {}  # see _naming
         self._declared_as = {}  # see _said_of_js
         self._bodies = {}  # see _body_of
+        self._imported = {}  # see _named_in_an_import
         self._ours = {}  # see _is_ours
         self._tops = {}  # see _has_the_name
         self.facade = self._facade()
@@ -2005,8 +2024,9 @@ class _Rename:
         if column >= found.end(1):
             return OTHER, ""  # an alias
         before = [part.strip("` ") for part in line[found.start(1) : column].split(".")][:-1] + [self.name]
-        if not self._full_name(before):
-            return OTHER, ""
+        named = self._named_in_an_import(before)
+        if named != EXACT:
+            return (OTHER, "") if named == OTHER else (UNSURE, _BROUGHT)
         shared = [each for each in self.rivals if not each.scope and not self.target.scope and self._package(each) == self._package(self.target)]
         if shared:
             return UNSURE, f"it brings in {self.name} of {self._at(shared[0])} as well"
@@ -2030,15 +2050,31 @@ class _Rename:
         named = re.search(r"@file\s*:\s*(?:\[[^\]]*?)?JvmName\s*\(\s*\"(\w+)\"", S._read_text(path) or "")  # skipcq: PYL-W0212
         return named.group(1) if named else re.sub(r"\W", "_", path.stem[:1].upper() + path.stem[1:]) + "Kt"
 
+    def _named_in_an_import(self, parts):
+        """How sure it is that an import of the whole name [parts] brings in what is renamed: by its own class, or one that has it from that."""
+        own = self._full_name(parts)
+        if own and not self.family.static:
+            return EXACT
+        if self.target.is_class or not self.target.scope or len(parts) < 2:
+            return OTHER
+        key = tuple(parts)
+        if key not in self._imported:
+            classes = self.family.bases.called(".".join(parts[:-1]))
+            said = {self.family.has_it(each) for each in classes} - {None} or ({EXACT} if own else set())
+            if not classes and not own and self.family.bases.called(".".join(parts[:-2])) and not any(self._is_the_name(each, self.rivals) for each in (parts, [*parts[:-2], self.name])):
+                said = {UNSURE}  # of a companion, which is no class of its own here: its methods may come from a base
+            self._imported[key] = OTHER if not said or said == {OTHER} else UNSURE if OTHER in said or UNSURE in said else EXACT
+        return self._imported[key]
+
     def _full_name(self, parts):
         """Whether [parts] are the whole name of something renamed: its package, its classes and its own."""
         if self.facade and parts == [*filter(None, self._package(self.target).split(".")), self.facade, self.name]:
             return True
-        return any(
-            [part for part in [*self._package(node).split("."), *scope, node.name] if part] == parts
-            for node in self.family.nodes
-            for scope in S.scope_variants(node.scope, node.companion)
-        )
+        return self._is_the_name(parts, self.family.nodes)
+
+    def _is_the_name(self, parts, nodes):
+        """Whether [parts] are the whole name of one of [nodes]."""
+        return any([part for part in [*self._package(node).split("."), *scope, node.name] if part] == parts for node in nodes for scope in S.scope_variants(node.scope, node.companion))
 
     def _package(self, node):
         return self.graph._target_models().get(node.path, {}).get("pkg", "")  # skipcq: PYL-W0212
@@ -2514,7 +2550,7 @@ class _Rename:
     def _weighed(self, file, site, caller):
         nodes = self.family.nodes if self.target.scope else self.homes
         known = (
-            self._in_a_block(file, site, caller) or self._of_another_kind(site, nodes) or self._brought(file, site, caller)
+            self._in_a_block(file, site, caller) or self._of_another_kind(site, nodes) or self._one_of_both(file, site, caller) or self._brought(file, site, caller)
             or self._on_a_class(file, site, caller) or self._by_receiver(file, site, caller)
         )
         if known is not None:
@@ -2523,6 +2559,13 @@ class _Rename:
         verdict = self._against_rivals(file, site, caller, mine)
         fits = self.extension and not self.target.scope and site["receiver"] and (verdict[0] or 0) > UNSURE
         return self._of_an_extension(file, site) or verdict if fits else verdict
+
+    def _one_of_both(self, file, site, caller):
+        """The verdict on a static method of Java called without a class where the class around has the renamed one and another; None elsewhere."""
+        if not self.family.static or file.lang != "java" or site["receiver"] is not None and site["receiver"] not in self.graph.itself("java"):
+            return None
+        said = next(filter(lambda each: each is not None, map(self.family.has_it, self._classes_around(file, caller))), None)
+        return (UNSURE, "the class around it has another one of the name as well") if said == UNSURE else None
 
     def _on_a_class(self, file, site, caller):
         """The verdict on a method called on a class of the project, or on an object of one, by which class the file means by its name;
@@ -2562,7 +2605,7 @@ class _Rename:
     @staticmethod
     def _as_sure_as(level):
         """The verdict on a use of a method that is the renamed one as surely as [level]."""
-        return (level, "") if level != UNSURE else (UNSURE, "the class it stands on is not surely the one meant")
+        return (level, "") if level != UNSURE else (UNSURE, "the class it stands on is not surely the one meant, or has another of the name")
 
     def _has_it_there(self, node):
         """How sure it is that an object of the class [node] has the renamed method, None where that is not known: for no class, for one that only
@@ -2674,9 +2717,10 @@ class _Rename:
         return (OTHER, "") if "use" in site and all(self.graph._another_symbol(site, node) == OTHER for node in nodes) else None  # skipcq: PYL-W0212
 
     def _imports_it(self, file):
-        """How a file of Kotlin or Java brings in the name of what is renamed: "alone", "among all" of its class or package, or ""."""
-        found = [wildcard for fq, alias, wildcard in file.model.get("imp", []) if not alias and self._full_name(fq.split(".") + ([self.name] if wildcard else []))]
-        return "" if not found else "among all" if all(found) else "alone"
+        """How a file of Kotlin or Java brings in the name of what is renamed: "alone", "among all" of its class or package, "perhaps", or ""."""
+        said = [(self._named_in_an_import(fq.split(".") + ([self.name] if wildcard else [])), wildcard) for fq, alias, wildcard in file.model.get("imp", []) if not alias]
+        found = [wildcard for sure, wildcard in said if sure == EXACT]
+        return "alone" if False in found else "among all" if found else "perhaps" if any(sure != OTHER for sure, _ in said) else ""
 
     def _brought(self, file, site, caller):
         """The verdict on the name alone in a file of Kotlin or Java whose imports bring it in: that it is what is renamed, unless
@@ -2686,6 +2730,8 @@ class _Rename:
         how = self._imports_it(file)
         if not how or "use" in site and self.graph._shadowed(site) is not None:  # skipcq: PYL-W0212
             return None
+        if how == "perhaps":
+            return (OTHER, "") if self._has_a_nearer(file, caller) else (UNSURE, _BROUGHT)
         beside = how == "among all" and any(not node.scope and self._package(node) == file.model.get("pkg", "") for node in self.rivals)
         if not beside and not self._has_a_nearer(file, caller):
             return EXACT, ""
@@ -3007,7 +3053,7 @@ class _Rename:
     def _imports_another(self, file):
         """Whether the Kotlin file has the name from elsewhere as well, by itself: ``import kotlinx.serialization.json.put``. Compose's
         for a modifier, ``Modifier.size(20.dp)``, is not meant: no block runs on one."""
-        elsewhere = [fq for fq, alias, wildcard in file.model.get("imp", []) if not wildcard and (alias or fq.rpartition(".")[2]) == self.name and not self._full_name(fq.split("."))]
+        elsewhere = [fq for fq, alias, wildcard in file.model.get("imp", []) if not wildcard and (alias or fq.rpartition(".")[2]) == self.name and self._named_in_an_import(fq.split(".")) == OTHER]
         on_modifier = re.compile(rf"\b[mM]odifier\b(?:[^\n;{{}}]|\n\s*(?=\.))*?\.\s*{re.escape(self.name)}\s*\(")
         return any(not (fq.startswith("androidx.compose.") and on_modifier.search(file.plain)) for fq in elsewhere)
 
@@ -3089,7 +3135,8 @@ class _Rename:
         if claims is None:
             return (UNSURE, "a receiver whose type is not known is around it") if self.rivals else None
         if not claims:  # nothing around it has the name: what the file imports may
-            return (EXACT, "") if self.target.scope and self._imports_it(file) else None
+            how = self._imports_it(file) if self.target.scope else ""
+            return None if not how else (UNSURE, _BROUGHT) if how == "perhaps" else (EXACT, "")
         return (EXACT, "") if any((path, held[1]) in self.family.rows for path, _, held in claims) else (OTHER, "")
 
     def _class_around(self, file, caller):
@@ -3494,6 +3541,12 @@ def _header(target, new_name, picked):
         f"Rename {target.kind} {target.label} ({_label(target.path)}:{target.line}) to {new_name}: {len(picked)} occurrence(s) in "
         f"{len({place.path for place in picked})} file(s) ({counts[EXACT]} exact, {counts[LIKELY]} likely" + (f", {rest} possible" if rest else "") + ")."
     )
+
+
+def _given(text):
+    """What stands between the brackets that [text] starts with, cut at its commas."""
+    given = S.BASES.parts(text[1 : S.BASES.closing(text, "()")], "()<>[]{}")
+    return [each for each in given if each]
 
 
 def _overloads(rename):

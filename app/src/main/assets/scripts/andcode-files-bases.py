@@ -34,7 +34,7 @@ _GIVES_A_NAME = re.compile(r"=|\bas\s|\bdefault\b")  # what every line has that 
 _KNOWN_ROOTS = {"Any", "Object", "object"}
 
 
-def _parts(text, pairs="()[]{}"):
+def parts(text, pairs="()[]{}"):
     """[text] cut at the commas that stand in no brackets of [pairs]."""
     found, depth, start = [], 0, 0
     for at, sign in enumerate(text):
@@ -51,7 +51,7 @@ def _words(name):
     return tuple(re.split(r"\s*\.\s*", name.strip()))
 
 
-def _closing(text, pair):
+def closing(text, pair):
     """Where the bracket that [text] starts with ends; its length where it does not."""
     depth = 0
     for at, sign in enumerate(text):
@@ -65,11 +65,11 @@ def _python_names(header):
     """[(the words of a name, whether it is a base itself)] of what follows the name of a Python class: ``(Base[T], mix(A))``."""
     header = header.strip()
     if header.startswith("["):  # ``class Box[T](Base):``
-        header = header[_closing(header, "[]") + 1 :].strip()
+        header = header[closing(header, "[]") + 1 :].strip()
     if not header.startswith("("):
         return []
     found = []
-    for part in _parts(header[1 : _closing(header, "()")]):
+    for part in parts(header[1 : closing(header, "()")]):
         if not part or part[0] == "*" or re.match(r"\w+\s*=(?!=)", part):
             continue
         plain = re.fullmatch(rf"({_DOTTED})\s*(?:\[.*\])?", part, re.DOTALL)
@@ -84,7 +84,7 @@ def _js_names(header):
         bare = _BRACKETS.sub(" ", bare)
     found = []
     for piece in _JS_STANDS.split(bare)[1:]:
-        for part in filter(None, _parts(piece)):
+        for part in filter(None, parts(piece)):
             plain = re.fullmatch(_DOTTED, part)
             found += [(_words(part), True)] if plain else [(_words(name), False) for name in re.findall(_DOTTED, part)]
     return found
@@ -184,6 +184,10 @@ class Bases:
             else:
                 self._named[key] = self.meant(self.graph.Node(path, {"n": "", "k": "class", "s": 0, "e": 0, "sc": scope}, self.graph._language(path)), words)[0]  # skipcq: PYL-W0212
         return self._named[key]
+
+    def called(self, full):
+        """The classes of Kotlin and Java whose whole name is [full]."""
+        return self._whole(full)
 
     def in_order(self, node, around=()):
         """The class [node] and those it stands on in the order Python asks them for a method, [] where there is none; one that is

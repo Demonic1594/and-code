@@ -1825,3 +1825,521 @@ class T {
         return this.zzNew("a") + T().zzNew("b")
     }
 }
+
+#### Java: a static import names a subclass that only has the method from its base
+$ {"file": "far/Top.java", "symbol": "Top.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static void run() {}
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+}
+---- near/Use.java
+package near;
+
+import static far.Low.run;
+
+class Use {
+    void go() {
+        run();
+    }
+}
+++++ far/Top.java
+package far;
+
+public class Top {
+    public static void zzNew() {}
+}
+++++ near/Use.java
+package near;
+
+import static far.Low.zzNew;
+
+class Use {
+    void go() {
+        zzNew();
+    }
+}
+
+#### Kotlin: a static method of Java is imported by a subclass of its class
+$ {"file": "far/Top.java", "symbol": "Top.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static void run() {}
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+}
+---- near/Use.kt
+package near
+
+import far.Low.run
+
+fun go() {
+    run()
+}
+++++ far/Top.java
+package far;
+
+public class Top {
+    public static void zzNew() {}
+}
+++++ near/Use.kt
+package near
+
+import far.Low.zzNew
+
+fun go() {
+    zzNew()
+}
+
+#### Java: a subclass has another method of the name, and the import of it brings in both
+$ {"file": "far/Top.java", "symbol": "Top.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static void run() {}
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+    public static void run(int n) {}
+}
+---- near/Use.java
+package near;
+
+import static far.Low.run;
+
+class Use {
+    void go() {
+        run();
+    }
+}
+???? asks about
+near/Use.java:3
+near/Use.java:7
+
+#### Java: a call on a subclass that has another method of the name
+$ {"file": "far/Top.java", "symbol": "Top.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static void run() {}
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+    public static void run(int n) {}
+}
+---- near/Use.java
+package near;
+
+import far.Low;
+
+class Use {
+    void go() {
+        Low.run();
+        Low.run(1);
+    }
+}
+???? asks about
+near/Use.java:7
+near/Use.java:8
+
+#### Java: all static names of a subclass are imported
+$ {"file": "far/Top.java", "symbol": "Top.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static void run() {}
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+}
+---- near/Use.java
+package near;
+
+import static far.Low.*;
+
+class Use {
+    void go() {
+        run();
+    }
+}
+++++ far/Top.java
+package far;
+
+public class Top {
+    public static void zzNew() {}
+}
+++++ near/Use.java
+package near;
+
+import static far.Low.*;
+
+class Use {
+    void go() {
+        zzNew();
+    }
+}
+
+#### Java: a static import names a subclass whose own method hides it
+$ {"file": "far/Top.java", "symbol": "Top.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static int run() { return 1; }
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+    public static int run() { return 2; }
+}
+---- near/Use.java
+package near;
+
+import static far.Low.run;
+
+class Use {
+    int go() {
+        return run();
+    }
+}
+++++ far/Top.java
+package far;
+
+public class Top {
+    public static int zzNew() { return 1; }
+}
+
+#### Java: a static import names a class inside a subclass
+$ {"file": "far/Top.java", "symbol": "Top.Kit.run", "line": 5}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static class Kit {
+        public static void run() {}
+    }
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+    public static class Tool extends Kit {
+    }
+}
+---- near/Use.java
+package near;
+
+import static far.Low.Tool.run;
+
+class Use {
+    void go() {
+        run();
+    }
+}
+???? asks about
+near/Use.java:3
+near/Use.java:7
+
+#### Java: a class inherits a static method two classes up, and another file imports the same name of a stranger
+$ {"file": "far/Top.java", "symbol": "Top.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static void run() {}
+}
+---- far/Mid.java
+package far;
+
+public class Mid extends Top {
+}
+---- far/Low.java
+package far;
+
+public class Low extends Mid {
+}
+---- far/Else.java
+package far;
+
+public class Else extends java.util.ArrayList<String> {
+    public static void run() {}
+}
+---- near/Use.java
+package near;
+
+import static far.Low.run;
+
+class Use {
+    void go() {
+        run();
+    }
+}
+---- near/Not.java
+package near;
+
+import static far.Else.run;
+
+class Not {
+    void go() {
+        run();
+    }
+}
+++++ far/Top.java
+package far;
+
+public class Top {
+    public static void zzNew() {}
+}
+++++ near/Use.java
+package near;
+
+import static far.Low.zzNew;
+
+class Use {
+    void go() {
+        zzNew();
+    }
+}
+
+#### Kotlin: a method of an object is imported by the object that has it from its base
+$ {"file": "far/Top.kt", "symbol": "Top.run", "line": 4}
+---- far/Top.kt
+package far
+
+open class Top {
+    fun run() = 1
+}
+
+object Low : Top()
+---- near/Use.kt
+package near
+
+import far.Low.run
+
+fun go() = run()
+++++ far/Top.kt
+package far
+
+open class Top {
+    fun zzNew() = 1
+}
+
+object Low : Top()
+++++ near/Use.kt
+package near
+
+import far.Low.zzNew
+
+fun go() = zzNew()
+
+#### Java: a subclass has another method of the name, and all static names of it are imported
+$ {"file": "far/Top.java", "symbol": "Top.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static void run(final String who, java.util.Map<String, Integer> all) {}
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+    public static void run(int n) {}
+}
+---- near/Use.java
+package near;
+
+import static far.Low.*;
+
+class Use {
+    void go() {
+        run("", null);
+    }
+}
+???? asks about
+near/Use.java:7
+
+#### Java: a static method that takes the same under other names is hidden
+$ {"file": "far/Top.java", "symbol": "Top.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static void run(final String who, java.util.Map<String, Integer> all) {}
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+    public static void run(String name, java.util.Map<String, Integer> rest) {}
+}
+---- near/Use.java
+package near;
+
+import static far.Low.run;
+
+class Use {
+    void go() {
+        run("", null);
+        far.Low.run("", null);
+    }
+}
+++++ far/Top.java
+package far;
+
+public class Top {
+    public static void zzNew(final String who, java.util.Map<String, Integer> all) {}
+}
+
+#### Kotlin: the companion of a class has the method from its base, and an import names it there
+$ {"file": "far/Top.kt", "symbol": "Top.run", "line": 4}
+---- far/Top.kt
+package far
+
+open class Top {
+    fun run() = 1
+}
+
+class Low { companion object : Top() }
+---- near/Use.kt
+package near
+
+import far.Low.Companion.run
+
+fun go() = run()
+???? asks about
+near/Use.kt:3
+near/Use.kt:5
+
+#### Kotlin: all names of a subclass in Java are imported
+$ {"file": "far/Top.java", "symbol": "Top.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static void run() {}
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+}
+---- near/Use.kt
+package near
+
+import far.Low.*
+
+fun go() = run()
+++++ far/Top.java
+package far;
+
+public class Top {
+    public static void zzNew() {}
+}
+++++ near/Use.kt
+package near
+
+import far.Low.*
+
+fun go() = zzNew()
+
+#### Kotlin: the companion of a class has its own method of the name, and an import names it there
+$ {"file": "far/Top.kt", "symbol": "Top.run", "line": 4}
+---- far/Top.kt
+package far
+
+open class Top {
+    fun run() = 1
+}
+
+class Low {
+    companion object {
+        fun run() = 2
+    }
+}
+---- near/Use.kt
+package near
+
+import far.Low.Companion.run
+
+fun go() = run()
+???? asks about
+near/Use.kt:5
+
+#### Java: the class of the method has another one of the name from above, and imports of it bring in both
+$ {"file": "far/Low.java", "symbol": "Low.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static void run(String who) {}
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+    public static void run(int n) {}
+}
+---- near/Use.java
+package near;
+
+import static far.Low.run;
+
+class Use {
+    void go() {
+        run("x");
+        far.Low.run(1);
+    }
+}
+???? asks about
+near/Use.java:3
+near/Use.java:7
+near/Use.java:8
+
+#### Java: a class has two static methods of the name from above, and calls them without a class
+$ {"file": "far/Low.java", "symbol": "Low.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static void run(String who) {}
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+    public static void run(int n) {}
+}
+---- near/Use.java
+package near;
+
+class Use extends far.Low {
+    void go() {
+        run("x");
+        this.run(1);
+    }
+}
+???? asks about
+near/Use.java:5
+near/Use.java:6
