@@ -23,8 +23,9 @@ open class FilesJavaProject : FilesScriptProject() {
     protected fun callers(
         symbol: String,
         depth: Int = 1,
+        line: Int? = null,
     ): List<String> =
-        tool("files_impact", """{"symbol": "$symbol", "depth": $depth, "min_confidence": "$LOWEST"}""").lines()
+        tool("files_impact", """{"symbol": "$symbol", "depth": $depth, "line": $line, "min_confidence": "$LOWEST"}""").lines()
             .filter { it.startsWith("    ") }.map { it.trim().substringBefore(" — ") }
 
     protected companion object {

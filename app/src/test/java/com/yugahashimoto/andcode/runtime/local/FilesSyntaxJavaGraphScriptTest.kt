@@ -78,9 +78,9 @@ class FilesSyntaxJavaGraphScriptTest : FilesJavaProject() {
             "    void four(Object any) { shut(any.hashCode()); }",
             "}",
         )
-        // What a call gives is not always plain: then the one further up is likely, as nothing rules it out.
+        // What a call gives is not always plain: then each of them is likely, as nothing rules one out.
         assertEquals(listOf("4 exact: Low.one", "5 exact: Low.two", "7 likely: Low.four"), callers(TOP_SHUT).sorted())
-        assertEquals(listOf("6 exact: Low.three", "7 exact: Low.four"), callers("Low.shut").sorted())
+        assertEquals(listOf("6 exact: Low.three", "7 likely: Low.four"), callers("Low.shut").sorted())
     }
 
     @Test

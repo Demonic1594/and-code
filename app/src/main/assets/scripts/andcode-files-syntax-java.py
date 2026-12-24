@@ -187,7 +187,7 @@ def _supertypes(source, node):
 
 
 def _modifiers(source, node):
-    """[modifier, ...] of the declaration [node], "override" for one with that annotation and "static" for what is so
+    """[modifier, ...] of the declaration [node], "override" for one with that annotation, "varargs" for one that takes any number of arguments, and "static" for what is so
     without the word: a constant of an interface, a type nested in one, an enum, a record."""
     found = []
     for child in node.children:
@@ -196,6 +196,9 @@ def _modifiers(source, node):
                 text = SYNTAX.node_text(source, each)
                 found.append("override" if text == "@Override" else text if each.type not in _ANNOTATIONS else "")
     within = node.parent.type if node.parent is not None else ""
+    taken = node.child_by_field_name("parameters")
+    if taken is not None and any(child.type == "spread_parameter" for child in taken.named_children):
+        found.append("varargs")
     if node.type in ("constant_declaration", "enum_declaration", "record_declaration") or (node.type in _TYPES and within in ("interface_body", "annotation_type_body")):
         found.append("static")
     return [each for each in dict.fromkeys(found) if each]
@@ -346,17 +349,13 @@ def _member_use(source, node, parent, name):
     return None
 
 
-# What a plain argument is, as far as it tells the overloads apart that take a text, a number or a truth value.
-_PLAIN = {"string_literal": "text", "character_literal": "letter", "true": "truth", "false": "truth", "decimal_integer_literal": "number",
-          "hex_integer_literal": "number", "octal_integer_literal": "number", "binary_integer_literal": "number",
-          "decimal_floating_point_literal": "number", "hex_floating_point_literal": "number"}
-
-
-_PLAIN_TYPES = {"String": "text", "char": "letter", "boolean": "truth", **dict.fromkeys(("byte", "short", "int", "long", "float", "double"), "number")}
+# The type of an argument that is written out.
+_PLAIN = {"string_literal": "String", "character_literal": "char", "true": "boolean", "false": "boolean"}
+_PLAIN_TYPES = {"String", "Object", "char", "boolean", "byte", "short", "int", "long", "float", "double"}
 
 
 def _given(source, node, locals_):
-    """What the call that names [node] gives, a word of _PLAIN or "?" for each argument, joined by commas; None for any other
+    """What the call that names [node] gives, the type of each argument that is plainly of one of _PLAIN_TYPES or an array of those, else "?", joined by commas; None for any other
     use. Of the values declared in a method, [locals_] has those before the call."""
     call = node.parent
     held = call.child_by_field_name("arguments") if call.type == "method_invocation" and _is(call, "name", node) else None
@@ -365,13 +364,26 @@ def _given(source, node, locals_):
     return ",".join(_plainly(source, each, locals_) for each in held.named_children if not each.type.endswith("comment"))
 
 
+def _number(text, whole):
+    """The type of the number written as [text], a [whole] one or not."""
+    last = text[-1].lower()
+    return ("long" if last == "l" else "int") if whole else "float" if last == "f" else "double"
+
+
 def _plainly(source, node, locals_):
-    """The word of _PLAIN for the argument [node]: one written out, or a parameter or a local that is declared as such; else "?"."""
+    """What _given says of the argument [node]: one written out, a fresh Object, or a parameter or a local that is declared as such."""
+    if node.type.endswith(("integer_literal", "point_literal")):
+        return _number(SYNTAX.node_text(source, node), node.type.endswith("integer_literal"))
+    if node.type == "object_creation_expression":
+        return "Object" if _made(source, node) == "Object" else "?"
     if node.type != "identifier":
         return _PLAIN.get(node.type, "?")
     name, at = SYNTAX.node_text(source, node), node.start_byte
-    written = next((typed for each, typed, low, high in reversed(locals_) if each == name and low <= at <= high), "")
-    return _PLAIN_TYPES.get(written, "?")
+    held = max((row for row in locals_ if row[0] == name and row[2] <= at <= row[3]), key=lambda row: row[2], default=None)
+    within = _around(node, ("class_body", "enum_body", "interface_body"))
+    if held is None or within is not None and within.start_byte > held[2]:
+        return "?"  # one that a class in between may have a field for
+    return held[1] if held[1] and held[1].removesuffix("[]") in _PLAIN_TYPES else "?"
 
 
 def _is(parent, field, node):
@@ -406,8 +418,8 @@ def _local(source, node):
     """
     (name, type, first byte, last byte) of the value the identifier [node] declares in a method, and where it is in scope;
     None where it declares none. A parameter lives in its method, a caught value in its clause, a loop's variable in what
-    is repeated, a resource in what is tried, one of a pattern (``x instanceof Foo foo``) from there to the end of the
-    block around, and any other to the end of its block.
+    is repeated, a resource in what is tried, one of a pattern (``x instanceof Foo foo``) as _matched_until says, and any
+    other to the end of its block.
     """
     declares = _LOCALS.get(node.parent.type)
     return declares(source, node, node.parent, SYNTAX.node_text(source, node)) if declares is not None else None
@@ -467,7 +479,37 @@ def _matched(source, node, parent, name):
         written = _written_type(source, parent.child_by_field_name("right")) if _is(parent, "name", node) else None
     else:
         written = _type_of(source, parent) if parent.named_children[-1] == node and len(parent.named_children) > 1 else None
-    return (name, written, node.start_byte, _block_end(parent)) if written is not None else None
+    return (name, written, node.start_byte, _matched_until(parent)) if written is not None else None
+
+
+def _matched_until(node):
+    """The last byte up to which the value that the pattern [node] declares is in scope, where the pattern is what a condition asks
+    for: of the branch that is taken then, the case, or the statement."""
+    while node.parent is not None and node.parent.type not in _BLOCKS | {"if_statement", "while_statement", "switch_block_statement_group"}:
+        node = node.parent
+    outer = node.parent
+    if outer is None:
+        return node.end_byte
+    if outer.type in ("if_statement", "while_statement"):
+        return (outer.child_by_field_name("consequence") or outer.child_by_field_name("body") or node).end_byte
+    return outer.end_byte if outer.type in ("switch_rule", "switch_block_statement_group") else node.end_byte
+
+
+def _matched_after(source, node):
+    """The rows as _local gives them, one more for the name [node] of a pattern that a condition asks not to match: that value is in
+    scope behind the statement, which its branch leaves (``if (!(x instanceof Foo foo)) return;``)."""
+    row, at, denied = _local(source, node), node.parent, False
+    if row is None or _LOCALS[node.parent.type] is not _matched:
+        return [row] if row is not None else []
+    while at.parent is not None and at.parent.type in ("unary_expression", "binary_expression", "parenthesized_expression", "record_pattern",
+                                                       "record_pattern_body", "record_pattern_component", "pattern", "instanceof_expression"):
+        at = at.parent
+        denied = denied != (at.type == "unary_expression")
+    outer = at.parent
+    if not denied or outer is None or outer.type not in ("if_statement", "while_statement"):
+        return [row]
+    branch = outer.child_by_field_name("consequence") or outer.child_by_field_name("body")
+    return [(*row[:3], branch.start_byte - 1), (*row[:2], branch.end_byte, _block_end(outer))]
 
 
 def _block_end(node):
@@ -507,7 +549,7 @@ def reading(source, declared, captured, broken):
     _, groups, named, anonymous = _declared(source, declared)
     defined = _defined(source, groups)
     around, uses, locals_, own = SYNTAX.Open((int(first), held[3]) for first, held in defined.items()), [], [], []
-    given = []
+    given, constants = [], []
     for node in sorted(captured.get("id", []), key=lambda each: each.start_byte):
         at = node.start_byte
         if SYNTAX.misread(at, broken):
@@ -516,10 +558,10 @@ def reading(source, declared, captured, broken):
         if hidden is not None:
             own.append("\t".join(map(str, hidden)))
             continue
-        row = _local(source, node)
-        if row is not None:
-            locals_.append(row)
-        use = _use(source, node) if row is None and at not in named and node.parent.type != "enum_constant" else None
+        rows = _matched_after(source, node)
+        locals_ += rows
+        constants += _constant(source, node)
+        use = _use(source, node) if not rows and at not in named and node.parent.type != "enum_constant" else None
         if use is not None:
             uses.append(f"{use[0]}\t{at}\t{use[1]}\t{use[2]}\t{around.around(at)}")
             taken = _given(source, node, locals_)
@@ -529,7 +571,15 @@ def reading(source, declared, captured, broken):
         "err": "\n".join(f"{low}\t{high}" for low, high in broken),
         "anon": "\n".join(f"{body.start_byte}\t{body.end_byte}\t{_made_with_a_body(source, body)}" for body in anonymous),
         "lam": "", "own": "\n".join(own), "bare": "", "cast": "", "is": "", "given": "\n".join(given),
+        "const": "\n".join(constants),
     }
+
+
+def _constant(source, node):
+    """[the row] of "const" (see unpacked of andcode-files-syntax.py) for the identifier [node], where it names a constant of an enum."""
+    if node.parent.type != "enum_constant" or not _is(node.parent, "name", node):
+        return []
+    return [f"{_around(node, ('enum_declaration',)).start_byte}\t{SYNTAX.node_text(source, node)}"]
 
 
 def _defined(source, groups):

@@ -3207,31 +3207,123 @@ def _java_member_level(site, candidate, reading, mine):
     starts = [start for start, _ in mine]
     owners = [_Typed("", candidate.path, _nesting(reading)[start]) for start in starts]
     if not found:
-        return _where_none_is_found(typed, owners, site["use"][0]) if site["use"][3] else _by_static_import(site["model"], candidate, found == [])
+        return _where_none_is_found(typed, owners) if site["use"][3] else _by_static_import(site, candidate, mine, found == [])
     rows = [row for row in found if row[0] == candidate.path and row[1] in starts]
     if rows:
-        return 3 if any(_declarer(row).same(_declarer(found[0])) for row in rows) else 2
-    if all("static" in held[9].split(",") for _, held in mine) or _that_take(site, [(candidate.path, *each) for each in mine], []) == []:
+        return 3 if _of_one_type(found) else 2
+    if _never_meant(site, [(candidate.path, *each) for each in mine]):
         return 0
     return _java_other_level(owners, typed, on_a_value)
 
 
-def _by_static_import(model, candidate, alone):
-    """As _java_level, for a name alone that no class around is known to have, by what the file of the [model] imports of a class
-    by that name, or of all that the class of [candidate] has: 0 where it imports neither. None there, and never 3, where
-    it is not said that the imports are [alone]: a class of a library that one around stands on may have the name first."""
-    named = _imported_as(model, candidate.name)
-    outer = ".".join(filter(None, [_package_of(candidate.path), candidate.scope]))
-    if named:
-        return (3 if alone else 2) if f"{outer}.{candidate.name}" in named else 0
-    return 2 if any(wildcard and fq == outer for fq, _, wildcard in model.get("imp", [])) else 0 if alone else None
+def _never_meant(site, rows):
+    """Whether the use [site] can be of none of the methods [rows] whatever a value turns out to be: through super, of static ones,
+    and of those that take something else."""
+    return site["use"][3][:1] == (("super", ""),) or all("static" in row[2][9].split(",") for row in rows) or not _that_take(site, rows, [])
 
 
-def _where_none_is_found(typed, owners, name):
-    """As _java_level, for a member called [name] of the types [owners], where a value of the type [typed] stands before the dot,
-    None for one that is not known, and no member of the name is known of it."""
-    levels = [_owned_level(typed, owner, name) if typed is not None else None for owner in owners]
-    return None if None in levels else max(levels)
+def _of_one_type(rows):
+    """Whether one type declares all of the members [rows]."""
+    return all(_declarer(row).same(_declarer(rows[0])) for row in rows[1:])
+
+
+def _by_static_import(site, candidate, mine, alone):
+    """As _java_level, for a name alone that no class around is known to have, by what the file of the use [site] imports of a
+    class by that name, or of all that one has: 0 where none of them has [candidate], which is [mine] in its file. None there,
+    and never 3, where it is not said that the imports are [alone]: a class of a library that one around stands on may have
+    the name first."""
+    named, found = _of_the_imports(site)
+    starts = [start for start, _ in mine]
+    if any(row[0] == candidate.path and row[1] in starts for rows in found for row in rows or ()):
+        return 3 if alone and named else 2
+    return 0 if (alone or named) and None not in found else None
+
+
+def _of_the_imports(site):
+    """(whether the file of the use [site] imports its name from a class, [what _java_own gives of the name, ...] for each class
+    that it imports it from, or else for each that it imports all of; [] for one that is none of the project's)."""
+    model, name = site["model"], site["use"][0]
+    named = [fq.rpartition(".")[0] for fq in _imported_as(model, name)]
+    found = []
+    for owner in named or [fq for fq, _, wildcard in model.get("imp", []) if wildcard]:
+        typed = _type_called(owner)
+        rows = None if typed is None or typed.path is not None and _language(typed.path) != "java" else []
+        if rows is not None and typed.path is not None:
+            rows = _java_own(site, typed, name, _calls(site))
+            rows = [row for row in rows if "static" in row[2][9].split(",")] if rows is not None else None
+        found.append(_that_take(site, rows, rows))
+    return bool(named), found
+
+
+def _where_none_is_found(typed, owners):
+    """As _java_level, for a member of the types [owners], where a value of the type [typed], None for one that is not known,
+    stands before the dot and no member of the name is known of it."""
+    return 0 if typed is not None and all(_related(typed, owner) is False for owner in owners) else None
+
+
+def _calls(site):
+    """Whether the use [site] of Java is of a method, called or referred to: a field may have the name of one."""
+    return site["use"][2] in ("c", "m", "f")
+
+
+def _java_own(site, typed, name, called, above=False):
+    """
+    The methods called [name], or the field where it is not [called], that the type [typed] of the project declares or has from what
+    it stands on, or only [above] it, by the rules of Java, as _members gives them: without those that another of them overrides or
+    hides, and that the use [site] cannot get at. [] where it has none, and None where that cannot be told: a library's type, or one that is not read, may have it.
+    """
+    found, unknown = [], False
+    for each in _lineage(typed):
+        rows = _of_each(site, typed, each, name, called) if each is not None and not (above and each.same(typed)) else []
+        if rows and not called:
+            return rows
+        if each is None or not rows and _misread(each.path, each.start):
+            return found or None
+        found += rows
+        unknown = unknown or _may_have(each, name)
+    return _least_overridden(found) or (None if unknown else [])
+
+
+def _of_each(site, typed, each, name, called):
+    """What _java_own gives of one type [each] that the type [typed] is or stands on."""
+    return [row for row in _own(typed, each, _declared_at(each, name)) if _is_asked_for(site, (typed, each), row, called)]
+
+
+def _is_asked_for(site, types, row, called):
+    """Whether [row] is a method, where it is [called], or else a field, that the use [site] can get at; for the [types] see _gets_at."""
+    return row[2][2] not in _TYPES_SEEN and called == (row[2][2] in ("function", "method")) and _gets_at(site, *types, row[2][9].split(","))
+
+
+def _gets_at(site, typed, owner, modifiers):
+    """Whether the use [site] may name a member with the [modifiers] that the type [typed] has of the type [owner]: what is private
+    only in the same file, and in another package no more than what is public, or protected for a class that stands on the
+    owner, and there only of itself where it is no static one."""
+    if owner.path == site["path"] or "public" in modifiers or _language(owner.path) != "java":
+        return True
+    if "private" in modifiers:
+        return False
+    if _package_of(owner.path) == site["model"].get("pkg", "") or _kind_of(owner) == "interface":
+        return True
+    mine = [each for each in _types_out(site) if _stands_on(each, owner) is not False]
+    of_itself = "static" in modifiers or not site["use"][3] or site["use"][3][0][0] in ("this", "super") and len(site["use"][3]) == 1
+    return "protected" in modifiers and any(of_itself or _stands_on(typed, each) is not False for each in mine)
+
+
+def _least_overridden(rows):
+    """Those of the methods [rows] of a type that no other of them overrides or hides: one that takes the same in a type that
+    stands on the other's, or in a class where the other is an interface's."""
+    if len(rows) < 2:
+        return rows
+    told = [(row, _declarer(row), _takes_there(row)) for row in rows]
+    return [row for row, owner, takes in told
+            if not any(other is not row and _fits(theirs, takes) and _goes_before(nearer, owner) for other, nearer, theirs in told)]
+
+
+def _goes_before(nearer, owner):
+    """Whether what the type [nearer] declares goes before the same of the type [owner], where a type stands on both."""
+    if nearer.same(owner):
+        return False
+    return _stands_on(nearer, owner) is True or _kind_of(owner) == "interface" != _kind_of(nearer) and not _stands_on(owner, nearer)
 
 
 def _java_other_level(owners, typed, on_a_value):
@@ -3248,35 +3340,109 @@ def _java_other_level(owners, typed, on_a_value):
 def _java_members(site):
     """([(path, first byte, what the reading says of it), ...] of the members that the use [site] of Java may be by its name and
     by what it gives, [] or None where that cannot be told; the type that has them; whether a value of it stands before the dot)."""
-    around, typed = _java_receivers(site, site["use"][3])
+    around, typed, above = _java_receivers(site, site["use"][3])
     for each in around:
-        found = _members(each, site["use"][0]) if each is not None else None
+        found = _java_own(site, each, site["use"][0], _calls(site), above) if each is not None and each.path is not None else None
         if found != []:
-            return _that_take(site, found, found), each, typed is not None
+            return _that_take(site, found, found) if found else None, each, typed is not None
     return [] if around else None, typed, typed is not None
 
 
 def _java_found(site):
-    """The members that _java_members gives for the use [site], within the call's time for that; None once that is spent."""
-    if "members" not in site:
-        site["members"] = _on_chain_time(_java_members, site) or (None, None, False)
-    return site["members"][0]
+    """The members that _java_members gives for the use [site], or else its file's imports, within the call's time for that; None
+    once that is spent."""
+    def found():
+        rows = _java_members(site)[0]
+        return rows if rows or site["use"][3] else [row for each in _of_the_imports(site)[1] for row in each or ()]
+    return _on_chain_time(found)
 
 
 def _java_receivers(site, steps):
     """([type, ...] where the member that the use [site] of Java names after the [steps] is looked for, one after the other; the
-    type of what stands before the dot, None where nothing does, or super)."""
+    type of what stands before the dot, None where nothing does, or this or super; whether to look only above those)."""
     if not steps:
-        return _types_out(site), None
+        return _types_out(site), None, False
     if steps[0][0] == "super" and len(steps) == 1:
-        return _super_types(site, steps[0][1]), None
+        return _super_types(site, steps[0][1])
     if steps[0][0] == "this" and len(steps) == 1:
-        around = [each for each in _types_out(site) if steps[0][1] in ("", _name_of(each))][:1]
+        return _this_types(site, steps[0][1]), None, False
+    typed = _java_chain(site, steps)
+    typed = _value_of(typed) if typed is not None and typed.path is not None else None
+    return [typed] if typed is not None else [], typed, False
+
+
+def _this_types(site, label):
+    """[what ``this`` is] at the use [site]; with a [label], ``Outer.this``, the type around called so. [] where there is none."""
+    return [each for each in _types_out(site) if label in ("", _name_of(each))][:1]
+
+
+def _java_chain(site, steps):
+    """The type of what the [steps] before the dot of the use [site] of Java are, a value or a type itself, each by what its
+    declaration says; None where one of them does not."""
+    if len(steps) > CHAIN_STEPS:
+        return None
+    if steps[0][0] == "this":
+        typed, at = next(iter(_this_types(site, steps[0][1])), None), 1
+    elif steps[0][0] == "name":
+        typed, at = _java_first(site, steps)
     else:
-        typed = _chain_type(site) if steps[0][0] in ("name", "this") else None
-        around = [_value_of(typed)] if typed is not None and typed.path is not None else []
-    around = [each for each in around if each is not None]
-    return around, around[0] if around else None
+        return None
+    while typed is not None and typed.path is not None and at < len(steps):
+        kind, name = steps[at]
+        called = at + 1 < len(steps) and steps[at + 1][0] == "call"
+        typed = _java_step(site, typed, name, called) if kind == "member" else None
+        at += 1 + called
+    return typed if at >= len(steps) else None
+
+
+def _java_first(site, steps):
+    """(the type of the first name of the [steps] of the use [site] of Java, how many steps that takes): a value in scope, a
+    member of what is around it, or a type, after its package where it is written with one."""
+    name, path, offset = steps[0][1], site["path"], site["use"][1]
+    called = len(steps) > 1 and steps[1][0] == "call"
+    local = _local_here(site["reading"], offset, name, called)
+    if local is not None:
+        written = site["reading"]["full"].get(("loc", local[2], name), local[1])
+        return (_named_type(written, path, offset) if written else None), 1
+    if called and name[:1].isupper():  # what is made, or cast
+        return _as(_named_type(name, path, offset), named=False), 2
+    for each in _types_out(site):
+        found = [each] if not called and _has_constant(each, name) else _java_own(site, each, name, called)
+        if found != []:
+            return (each if found == [each] else _given_type(found, called) if found else None), 1 + called
+    return (None, 2) if called else _java_type_first(site, steps)
+
+
+def _java_type_first(site, steps):
+    """As _java_first, for a type, after its package where it is written with one."""
+    long = next((at for at, (kind, part) in enumerate(steps) if kind in ("name", "member") and part[:1].isupper()), 0)
+    return _as(_named_type(".".join(part for _, part in steps[:long + 1]), site["path"], site["use"][1]), named=True), long + 1
+
+
+def _as(typed, named):
+    """The type [typed] of the project itself, where it is what is [named], or a value of it; any other as it is."""
+    return _Typed(typed.name, typed.path, typed.start, named=named) if typed is not None and typed.path is not None else typed
+
+
+def _java_step(site, typed, name, called):
+    """The type of the member [name] of [typed], a value or a type itself: what a method gives where it is [called], what a field
+    holds, a constant of an enum, or a type that stands in it."""
+    if typed.named and name[:1].isupper():
+        nested = _nested_type(typed, name)
+        if nested is not None and nested.path is not None:
+            return _as(nested, named=not called)
+    value = _value_of(typed)
+    if value is None or value.path is None:
+        return None
+    if not called and _has_constant(value, name):
+        return value
+    rows = _java_own(site, value, name, called)
+    return _given_type(rows, called) if rows else None
+
+
+def _has_constant(typed, name):
+    """Whether [typed] is an enum of Java with the constant [name]."""
+    return typed.path is not None and (typed.start, name) in _file_read(typed.path)[1]["const"]
 
 
 def _types_out(site):
@@ -3290,13 +3456,13 @@ def _name_of(typed):
 
 
 def _super_types(site, label):
-    """What ``super`` is at the use [site], the class it stands on first; with a [label], ``Outer.super``, that of the type
-    around called so, or else the interface called so that the innermost one stands on."""
-    around = _types_out(site)
-    named = [each for each in around if label in ("", _name_of(each))][:1]
+    """As _java_receivers, for ``super`` at the use [site], or ``Outer.super`` with the [label]: what is above the type around that is
+    called so, or else the interface called so itself that the innermost one stands on."""
+    named = _this_types(site, label)
     if named:
-        return _stood_on(named[0])
-    return [each for each in (_stood_on(around[0]) if around else []) if each is None or _name_of(each) == label]
+        return named, None, True
+    around = _types_out(site)[:1]
+    return [each for one in around for each in _stood_on(one) if each is None or _name_of(each) == label], None, False
 
 
 def _java_class_level(site, candidate):
@@ -3306,34 +3472,86 @@ def _java_class_level(site, candidate):
     if reading is None or any(kind not in ("name", "member") for kind, _ in steps):
         return None
     typed = _named_type(".".join([*(step for _, step in steps), name]), site["path"], offset)
+    if not steps and _hidden(site["reading"], offset, name):
+        return 0  # a type parameter's name
     if typed is None or typed.path is None:
-        return 0 if typed is not None and "." in typed.name.removeprefix("*.") else None  # a library's, by its package or its class
+        if typed is None or "." not in typed.name.removeprefix("*."):
+            return None
+        written = ".".join(filter(None, [_package_of(candidate.path), candidate.scope, candidate.name]))
+        return 3 if typed.name == written else 0  # else a library's, by its package or its class
     starts = [start for start, _ in _defined(reading, candidate.name, candidate.line)]
     return 3 if typed.path == candidate.path and typed.start in starts else 0
 
 
-# What a parameter is declared as that takes no argument of a word of _PLAIN in andcode-files-syntax-java.py.
-_NUMBERS = frozenset("byte short int long float double Byte Short Integer Long Float Double Number BigDecimal BigInteger".split())
-_TEXTS, _TRUTHS, _LETTERS = frozenset(("String", "CharSequence")), frozenset(("boolean", "Boolean")), frozenset(("char", "Character"))
-_NOT_FOR = {"text": _NUMBERS | _TRUTHS | _LETTERS, "number": _TEXTS | _TRUTHS, "letter": _TEXTS | _TRUTHS, "truth": _TEXTS | _NUMBERS | _LETTERS}
+# Java's primitive types, each with the ones it widens to; what each is boxed to, and what else takes that or a text.
+_WIDENS = {"byte": "short int long float double", "short": "int long float double", "char": "int long float double", "int": "long float double",
+           "long": "float double", "float": "double", "double": "", "boolean": ""}
+_WIDENS = {one: frozenset(more.split()) for one, more in _WIDENS.items()}
+_BOXED = {"byte": "Byte", "short": "Short", "char": "Character", "int": "Integer", "long": "Long", "float": "Float", "double": "Double", "boolean": "Boolean"}
+_ANY_VALUE = frozenset(("Object", "Comparable", "Serializable", "Constable"))
+_ANY_TEXT = _ANY_VALUE | {"String", "CharSequence", "ConstantDesc"}
+_STRICT, _BOXING, _VARIABLE = 1, 2, 3  # the steps in which Java looks for a method that takes what a call gives
 
 
 def _that_take(site, rows, otherwise):
-    """Those of the members [rows] that take what the call [site] gives, by how many and by the plain ones among them, or
-    [otherwise] where none does; all of them where it is no call."""
+    """
+    Those of the members [rows] that take what the call [site] gives, or [otherwise] where none does; all of them where it is no
+    call. Java takes the methods of the first of its steps that has any, and of those the most specific one; what an
+    argument is that the reading does not tell leaves every method that may take it.
+    """
     given = site["reading"]["given"].get(site["use"][1])
     if given is None or not rows:
         return rows
-    return [row for row in rows if row[2][2] in ("function", "method") and _may_take(_takes_there(row), given)] or otherwise
+    told = [(row, _takes_there(row), "varargs" in row[2][9].split(",")) for row in rows if row[2][2] in ("function", "method")]
+    steps = [(row, takes, *_step_for(takes, many, given)) for row, takes, many in told]
+    sure = min((step for _, _, step, certain in steps if step and certain), default=_VARIABLE)
+    return _most_specific([each for each in steps if each[2] and each[2] <= sure]) or otherwise
 
 
-def _may_take(takes, given):
-    """Whether what [takes] these types may be called with the arguments [given]: the last one may stand for any number of them."""
-    many = bool(takes) and takes[-1].endswith("[]")
-    if len(given) != len(takes) and not (many and len(given) >= len(takes) - 1):
-        return False
-    return not any(written in _NOT_FOR.get(word, ()) or written.endswith("[]") and word != "?" and at < len(takes) - 1
-                   for at, (written, word) in enumerate(zip(takes, given)))
+def _most_specific(left):
+    """The rows of [left], what _that_take has of each method, without those that another one goes before."""
+    if all(certain for _, _, _, certain in left):
+        left = [each for each in left if not any(_more_specific(other[1], each[1]) for other in left)]
+    return [row for row, *_ in left]
+
+
+def _step_for(takes, many, given):
+    """(the step in which a method that [takes] these types, any number of the last one where that stands for [many], takes the
+    arguments [given], None for none; whether all of them say so)."""
+    fixed = [_argument_step(word, written) for word, written in zip(given, takes)] if len(given) == len(takes) else [None]
+    certain = "?" not in given
+    if None not in fixed:
+        return max(fixed, default=_STRICT), certain
+    if not many or len(given) < len(takes) - 1:
+        return None, True
+    each = [*takes[:-1], *[takes[-1].removesuffix("[]")] * (len(given) - len(takes) + 1)]
+    return (None if None in [_argument_step(word, written) for word, written in zip(given, each)] else _VARIABLE), certain
+
+
+def _argument_step(word, written):
+    """The step in which a parameter declared as [written], "" for a type parameter, takes an argument of the type [word], or of one
+    that is not told, "?"; None where it takes none such."""
+    if word == written or word == "?":
+        return _STRICT
+    if word in _WIDENS and written in _WIDENS:
+        return _STRICT if written in _WIDENS[word] else None
+    if word in _WIDENS:
+        return _BOXING if written in {"", _BOXED[word], *_ANY_VALUE, *(("Number",) if word not in ("char", "boolean") else ())} else None
+    if word.endswith("[]"):
+        return _STRICT if written in ("", "Object", "Cloneable", "Serializable", *(() if word[:-2] in _WIDENS else ("[]", "Object[]"))) else None
+    return _STRICT if written in ("", "Object") or word == "String" and written in _ANY_TEXT else None
+
+
+def _more_specific(one, other):
+    """Whether a method that takes the types [one] goes before one that takes the [other] ones: each of them is one of the other's."""
+    return one != other and len(one) == len(other) and all(_is_a(each, theirs) for each, theirs in zip(one, other))
+
+
+def _is_a(one, other):
+    """Whether Java's own type [one] is one of the type [other], as far as their names say it."""
+    if one == other or one in _WIDENS:
+        return one == other or other in _WIDENS[one]
+    return other == "Object" and one != "" or one == "String" and other in _ANY_TEXT or one in _BOXED.values() and other in {*_ANY_VALUE, "Number"}
 
 
 def _takes_there(row):
@@ -3426,7 +3644,11 @@ def _another_of_the_name(site, declared, candidate):
     [candidate] belongs to, as an import of the file says, or, where none names it, its being nested in a class that the
     file has nothing of. Told for Java alone, where what a file names is reached by these two or by its package."""
     model, owner = site["model"], candidate.scope.split(".")
-    if not candidate.member or owner[-1] != declared or candidate.path == site["path"] or _written_longer(site["reading"], declared):
+    if not candidate.member or owner[-1] != declared:
+        return False
+    if _written_longer(site["reading"], declared):
+        return _is_of_a_library(_on_chain_time(_java_chain, site, site["use"][3]))
+    if candidate.path == site["path"]:
         return False
     package, named = _package_of(candidate.path), _imported_as(model, declared)
     outer = ".".join(filter(None, [package, *owner[:-1]]))
@@ -3439,6 +3661,11 @@ def _another_of_the_name(site, declared, candidate):
     if len(owner) == 1:
         return package not in (model.get("pkg", ""), *from_all)
     return outer not in from_all and not any(_inherits(site["reading"], cls, owner[-2], model, candidate) for cls in around)
+
+
+def _is_of_a_library(typed):
+    """Whether the type [typed] is one that the project does not declare, known by its package or by the class around it."""
+    return typed is not None and typed.path is None and "." in typed.name.removeprefix("*.")
 
 
 def _written_longer(reading, declared):
@@ -3552,7 +3779,7 @@ def _apart(one, other):
 
 
 # `enum class Mode` and the like declare a Mode, not a `class`.
-_TYPE_LINE = re.compile(r"\b(?:enum\s+class|class|interface|object|typealias|enum|record)\s+`?([A-Za-z_]\w*)")
+_TYPE_LINE = re.compile(r"\b(?:enum\s+class|class|interface|object|typealias|enum|record)\s+`?((?:[^\W\d]|\$)[\w$]*)")
 _TYPES_SEEN = _TYPES_READ + ("typealias",)
 
 # Functions whose lambda has no receiver, whatever they are called on: Kotlin's own, and libraries' by their package.
@@ -3590,7 +3817,7 @@ _HELD_IN_JAVA = (r"(?:^|[^.\w]|\.\.\.)\s*" + _KNOWN_WORD + r"\s*[;=,)}({/]"
 # A function's type with a receiver (`Other.() -> Unit`), and the types of a value that no call calls.
 _RECEIVER_TYPE = re.compile(r"[\w>)?`]\s*\.\s*\(")
 _NO_FUNCTION = frozenset("Int Long Short Byte Float Double Boolean Char String CharSequence Unit List Set Map IntArray ByteArray".split())
-_TYPE_WORD = r"\b(class|interface|object|typealias|enum|record)\s+`?[A-Za-z_]"
+_TYPE_WORD = r"\b(class|interface|object|typealias|enum|record)\s+`?(?:[^\W\d]|\$)"
 _TOP_WORD = r"^[^\s/*].*\bfun\s|^fun\s"
 # What every class has from Kotlin's Any, and an enum class and a data class besides.
 _FROM_KOTLIN = re.compile(r"equals|hashCode|toString|name|ordinal|compareTo|declaringJavaClass|copy|component\d+|entries|values|valueOf")
@@ -4033,7 +4260,20 @@ def _nested_type(typed, name):
     """The type [name] declared straight in the type [typed]; None where that one is not known or declares none."""
     if typed is None or typed.path is None:
         return _Typed(f"{typed.name}.{name}") if typed is not None else None
+    if _language(typed.path) == "java":
+        return _nested_in_java(typed, name)
     return _one_type(typed.path, _inside(_file_read(typed.path)[1], typed.start, name))
+
+
+def _nested_in_java(typed, name):
+    """As _nested_type, for a type of Java, which has those of the types it stands on too."""
+    for each in _lineage(typed):
+        if each is None:
+            return None
+        rows = [row for row in _own(typed, each, _declared_at(each, name)) if row[2][2] in _TYPES_SEEN]
+        if rows:
+            return _one_type(each.path, [start for _, start, _ in rows])
+    return None
 
 
 def _one_type(path, starts):
@@ -4295,12 +4535,35 @@ def _may_have(each, name):
 
 def _own(typed, each, rows):
     """Those of the definitions [rows], from the type [each], that [typed] has of it: what is private in another type that
-    it stands on is not, nor a static method of an interface of Java."""
+    it stands on is not; in Java neither is what says nothing of that in a class of another package, nor a static method of
+    an interface."""
     if each.same(typed):
         return rows
     kept = [row for row in rows if "private" not in row[2][9].split(",")]
-    alone = [row for row in kept if row[2][2] == "method" and "static" in row[2][9].split(",")]
-    return [row for row in kept if row not in alone] if alone and _kind_of(each) == "interface" else kept
+    return kept if not kept or _language(each.path) != "java" else [row for row in kept if _java_hands_down(typed, each, row)]
+
+
+def _java_hands_down(typed, each, row):
+    """Whether the type [typed] has the member [row], no private one, of the type [each] of Java that it stands on."""
+    modifiers = set(row[2][9].split(","))
+    if _kind_of(each) == "interface":
+        return row[2][2] != "method" or "static" not in modifiers
+    return bool({"public", "protected"} & modifiers) or _within_a_package(typed, each)
+
+
+def _within_a_package(typed, each):
+    """Whether the type [typed] stands on [each] with none of another package in between: what is a package's own is not handed
+    down through one."""
+    package, seen, todo = _package_of(each.path), [], [typed]
+    while todo:
+        current = todo.pop()
+        if current is None or current.path is None or _package_of(current.path) != package or any(current.same(one) for one in seen):
+            continue
+        if current.same(each):
+            return True
+        seen.append(current)
+        todo += _stood_on(current)
+    return False
 
 
 def _companions(typed, each):

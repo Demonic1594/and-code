@@ -22,6 +22,14 @@ class FilesSyntaxJavaNamesScriptTest : FilesJavaProject() {
     }
 
     @Test
+    fun `what a method returns says what the next call is one of`() {
+        write(TABLE, DEMO, "class Table {", "    static Table of(int size) { return null; }", "    Table self() { return this; }", "}")
+        write(USER, DEMO, A_USER, "    Table one(Table table) { return table.self().of(6); }", "}")
+        rename("Table.of", "with")
+        assertTrue(read(USER).contains("table.self().with(6)"))
+    }
+
+    @Test
     fun `a nested type is inherited, and an import of all that a class has brings it in`() {
         write(TABLE, DEMO, "public class Table {", "    public static class Cell {}", "}")
         write("src/demo/Sheet.java", DEMO, "class Sheet extends Table {", "    Cell make() { return new Cell(); }", "}")

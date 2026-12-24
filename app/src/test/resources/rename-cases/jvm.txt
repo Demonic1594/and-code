@@ -844,9 +844,9 @@ public class A {
 }
 ---- B.java
 class B {
-    void f() {
+    void f(java.util.List<A> all) {
         A a = new A();
-        A g = a.self().of(6);
+        A g = all.get(0).of(6);
     }
 }
 ???? asks about
