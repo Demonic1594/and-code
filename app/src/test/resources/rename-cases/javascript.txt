@@ -2320,3 +2320,224 @@ export function run() {
 export const other = () => item.save(2);
 ???? asks about
 src/app.js:6
+
+#### JavaScript: a block after a case or a label has values of its own
+$ {"file": "src/core.js", "symbol": "Session.save", "line": 2}
+---- src/core.js
+export class Session {
+  save(x) {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x) {
+    return x;
+  }
+}
+---- src/app.js
+import { Session, Draft } from "./core.js";
+
+const item = new Draft();
+
+export function one(a) {
+  switch (a) {
+    case "a":
+    case 1: {
+      const item = new Session();
+      return item.save(1);
+    }
+    default: {
+      return item.save(2);
+    }
+  }
+}
+
+export function two() {
+  inner: {
+    const item = new Session();
+    item.save(3);
+  }
+  return { a: { b: item.save(4) } };
+}
+++++ src/core.js
+export class Session {
+  zzNew(x) {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x) {
+    return x;
+  }
+}
+++++ src/app.js
+import { Session, Draft } from "./core.js";
+
+const item = new Draft();
+
+export function one(a) {
+  switch (a) {
+    case "a":
+    case 1: {
+      const item = new Session();
+      return item.zzNew(1);
+    }
+    default: {
+      return item.save(2);
+    }
+  }
+}
+
+export function two() {
+  inner: {
+    const item = new Session();
+    item.zzNew(3);
+  }
+  return { a: { b: item.save(4) } };
+}
+
+#### JavaScript: this in a function that is called on something else
+$ {"file": "src/core.js", "symbol": "Session.save", "line": 2}
+---- src/core.js
+export class Session {
+  save(x) {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x) {
+    return x;
+  }
+}
+---- src/app.js
+import { Session } from "./core.js";
+
+export class App {
+  save(x) {
+    return -x;
+  }
+
+  install() {
+    Session.prototype.run = function () {
+      return this.save(1);
+    };
+    return [1].map(() => this.save(2));
+  }
+
+  bound() {
+    return [1].map(function () {
+      return this.save(3);
+    }.bind(this));
+  }
+}
+???? asks about
+src/app.js:10
+
+#### TypeScript: a function that gives one of several texts, and one on a side of a choice
+$ {"file": "src/core.ts", "symbol": "Session.save", "line": 2, "leave_unsure": true}
+---- src/core.ts
+export class Session {
+  save(x: number): number {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x: number): number {
+    return x;
+  }
+}
+---- src/app.ts
+import { Session, Draft } from "./core";
+
+const item = new Draft();
+
+export function one(item: Session): "a" | "b" {
+  return item.save(1) ? "a" : "b";
+}
+
+export const two = (item: Session): `x` | null => (item.save(2) ? `x` : null);
+
+export const three = (a: boolean) => a ? (item: Session): number => item.save(3)
+  : (n: number) => item.save(n);
+++++ src/core.ts
+export class Session {
+  zzNew(x: number): number {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x: number): number {
+    return x;
+  }
+}
+++++ src/app.ts
+import { Session, Draft } from "./core";
+
+const item = new Draft();
+
+export function one(item: Session): "a" | "b" {
+  return item.zzNew(1) ? "a" : "b";
+}
+
+export const two = (item: Session): `x` | null => (item.zzNew(2) ? `x` : null);
+
+export const three = (a: boolean) => a ? (item: Session): number => item.zzNew(3)
+  : (n: number) => item.save(n);
+
+#### JavaScript: the project calls a file of its own by the name of one of Node
+$ {"file": "src/core.js", "symbol": "Session.save", "line": 2}
+---- src/core.js
+export class Session {
+  save(x) {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x) {
+    return x;
+  }
+}
+---- package.json
+{"name": "app", "version": "1.0.0"}
+---- webpack.config.js
+module.exports = { resolve: { alias: { events: "./src/core.js" } } };
+---- src/app.js
+import { Session } from "events";
+
+export const run = () => new Session().save(1);
+???? asks about
+src/app.js:3
+
+#### TypeScript: the project says itself what is in a module
+$ {"file": "src/core.ts", "symbol": "Session.save", "line": 2}
+---- src/core.ts
+export class Session {
+  save(x: number): number {
+    return x;
+  }
+}
+
+export class Draft {
+  save(x: number): number {
+    return x;
+  }
+}
+---- package.json
+{"name": "app", "version": "1.0.0", "dependencies": {"lib": "1.0.0"}}
+---- src/types.d.ts
+declare module "lib" {
+  export { Session } from "./core";
+}
+---- src/app.ts
+import { Session } from "lib";
+
+export const run = (item: Session) => item.save(1);
+???? asks about
+src/app.ts:3
+

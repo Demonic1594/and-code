@@ -3667,3 +3667,120 @@ def run():
     return item.save(1)
 ???? asks about
 app.py:8
+
+#### Python: a function in a method is given another self
+$ {"file": "core.py", "symbol": "Session.save", "line": 2}
+---- core.py
+class Session:
+    def save(self, x):
+        return x
+
+
+class Draft:
+    def save(self, x):
+        return x
+---- app.py
+from core import Session
+
+
+class App:
+    def save(self, x):
+        return -x
+
+    def install(self):
+        def fake(self):
+            return self.save(1)
+
+        setattr(Session, "run", fake)
+        return lambda: self.save(2)
+???? asks about
+app.py:10
+
+#### Python: a class makes its own object and calls it self
+$ {"file": "core.py", "symbol": "Session.save", "line": 2}
+---- core.py
+class Session:
+    def save(self, x):
+        return x
+
+
+class Draft:
+    def save(self, x):
+        return x
+---- app.py
+from core import Session, Draft
+
+
+class One(Session):
+    def __new__(cls):
+        self = super().__new__(cls)
+        self.save(1)
+        return self
+
+    @classmethod
+    def make(cls):
+        self = cls()
+        return lambda: self.save(2)
+
+
+class Two(Draft):
+    @classmethod
+    def make(cls):
+        self = cls()
+        return self.save(3)
+++++ core.py
+class Session:
+    def zzNew(self, x):
+        return x
+
+
+class Draft:
+    def save(self, x):
+        return x
+++++ app.py
+from core import Session, Draft
+
+
+class One(Session):
+    def __new__(cls):
+        self = super().__new__(cls)
+        self.zzNew(1)
+        return self
+
+    @classmethod
+    def make(cls):
+        self = cls()
+        return lambda: self.zzNew(2)
+
+
+class Two(Draft):
+    @classmethod
+    def make(cls):
+        self = cls()
+        return self.save(3)
+
+#### Python: a package that the project gives its own name is no library's
+$ {"file": "src/core.py", "symbol": "Session.save", "line": 2}
+---- src/core.py
+class Session:
+    def save(self, x):
+        return x
+
+
+class Draft:
+    def save(self, x):
+        return x
+---- setup.py
+from setuptools import setup
+
+NAME = "shop"
+setup(name=NAME, package_dir={"shop": "src"}, packages=["shop"], install_requires=["requests"])
+---- run.py
+from shop.core import Session
+
+
+def run():
+    return Session().save(1)
+???? asks about
+run.py:5
+

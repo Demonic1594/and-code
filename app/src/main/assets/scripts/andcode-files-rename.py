@@ -483,6 +483,9 @@ _KOTLIN_ON = re.compile(r"\b(?:fun|va[lr])\s+(?:<([^()=]*)>\s*)?((?:[\w$]+\.)*[\
 _KOTLIN_BLOCK_ON = re.compile(r"\bva[lr]\s+\w+\s*:\s*\(*\s*(?:suspend\s+)?((?:[\w$]+\.)*[\w$]+)(?:<[^()=]*>)?\??\s*\.\s*\([^()]*\)\s*->")
 
 
+_KOTLIN_NONE_ELSE = r"(?:(?!\b(?:fun|va[lr]|init|class)\b)[^=])*"  # the rest of a declaration of Kotlin, up to its block
+
+
 def _runs_its_code_on(head):
     """The names of the class that the declaration with the line [head] of Kotlin runs its own code on, None for none."""
     found = _KOTLIN_ON.search(head) or _KOTLIN_BLOCK_ON.search(head)
@@ -490,6 +493,15 @@ def _runs_its_code_on(head):
         return None
     bound = re.search(rf"\b{re.escape(found.group(found.lastindex))}\s*:\s*([\w$.]+)", found.group(1) or "") if found.re is _KOTLIN_ON else None
     return _words_of(bound.group(1) if bound else found.group(found.lastindex))
+
+
+def _extended_by(heads):
+    """The names of the class that the function of Kotlin with one of the [heads], from the inside out, is an extension of; None for none."""
+    for head in heads:
+        words = _runs_its_code_on(head)
+        if words or re.search(r"\b(?:class|interface)\b|\bobject\s+\w", head):
+            return words
+    return None
 
 
 def _asked_classes(file):
@@ -2060,6 +2072,20 @@ class _File:
                 yield line
                 least = deep + 1 if line.lstrip().startswith((")", "}")) else deep  # what ``) {`` goes on from is set in as far
             number -= 1
+
+    def kotlin_objects_around(self, offset):
+        """The names of the classes that each object without a name around the place [offset] stands on, ``object : Step() {``, from the
+        inside out, up to the body of a class with a name."""
+        while True:
+            sign, offset = self.opened_by(offset)
+            if not sign:
+                return
+            head = _flat(re.split(r"[;{}]", self.masked[max(0, offset - 600) : offset])[-1]) if sign == "{" else ""
+            made = re.search(rf"\bobject\s*(?::({_KOTLIN_NONE_ELSE}))?$", head)
+            if made:
+                yield [_words_of(words) for words in re.findall(_JVM_WORDS, _JVM_OF_TYPES.sub("", made.group(1) or "")) if words != "by"]
+            elif re.search(rf"\b(?:class|interface|object)\s+\w{_KOTLIN_NONE_ELSE}$", head):
+                return
 
     def blocks_around(self, offset):
         """(the function, what stands before its name, what it is given in brackets) for each block of Kotlin that the place [offset]
@@ -4240,42 +4266,77 @@ class _Rename:
             return OTHER, ""
         if self._has_it(around):
             return self._in_one_that_has_it(around)
-        return None if site["receiver"] is None and self.target.lang != "java" else self._in_one_without_it(file, site, around)
+        return self._in_one_without_it(file, site, around)
+
+    def _in_one_without_it(self, file, site, around):
+        """The verdict on such a use in the class [around] of the [file], which has none of the family's."""
+        above, outside = self.family.above(around)
+        said = self._of_one_above(file, site, around, [each for each, _ in above]) if self.kin == "jvm" else None
+        if said is not None or outside or "." in around.label or site["receiver"] is None and self.target.lang != "java":
+            return said
+        if site["receiver"] is None or self._gives_it(file, around, [each for each, _ in above]):
+            return OTHER, ""
+        return UNSURE, f"nothing says what gives {_one(around.name)} the name"
 
     def _before_the_class(self, file, site, caller, around):
         """What says of a use through this, or by the name alone, before the class [around] it does."""
         said = self._nearer_than_the_class(file, site, around)
         if said is not None or around is None:
             return said
+        if site["receiver"] == "super" and file.lang == "kotlin":
+            return self._above_an_object(file, site, caller)
         if site["receiver"] is not None:
             return self._on_another_object(file, site, caller)
-        return self._on_what_it_extends(file, site, around) if file.lang == "kotlin" and "use" not in site else None
+        return self._on_a_nearer_one(file, site, around) if file.lang == "kotlin" and "use" not in site else None
 
-    def _on_what_it_extends(self, file, site, around):
-        """The question about a use by the name alone in ``fun Draft.write() = save(2)`` in the class [around], where both that and Draft
-        have something of the name: it is of Draft's as far as that takes what it is given."""
+    def _above_an_object(self, file, site, caller):
+        """The verdict on a use through ``super`` in an object of Kotlin without a name, by what that stands on; None outside of one."""
+        at = site["offset"] if "offset" in site else file.offset(site["line"], site["at"])
+        made = next(file.kotlin_objects_around(at), None)
+        if made is None:
+            return None
+        said = self._by_classes(file, set(made), "" if caller.kind == "file" else caller.label) if made else None
+        return said or (UNSURE, "it stands in an object of something that is not known")
+
+    def _on_a_nearer_one(self, file, site, around):
+        """The verdict on a use of Kotlin by the name alone in ``fun Draft.write() = save(2)`` or ``object : Draft() {`` in the class [around],
+        where Draft has something of the name: it is of that, as far as it takes what it is given, before it is of the class around."""
         rivals = {(node.path, node.scope) for node in self.rivals}
-        if not self._has_it(around) and (around.path, around.label) not in rivals:
+        having = self._having_it(file, file.offset(site["line"], site["at"]), rivals)
+        if not having:
             return None
-        for head in file.heads_around(file.offset(site["line"], site["at"])):
-            words = _runs_its_code_on(head)
-            if words:
-                meant = [each for each, _ in self.family.meant(".".join(words), file.path)]
-                near = [each for one in meant for each in (one, *(up for up, _ in self.family.above(one)[0]))]
-                extended = any(self._has_it(each) or (each.path, each.label) in rivals for each in near)
-                return (UNSURE, f"both {around.name} and {words[-1]}, which it extends there, have one of the name") if extended else None
-            if re.search(r"\b(?:class|interface|object)\b", head):
-                return None
-        return None
+        if len(having) > 1 or self._has_it(around) or (around.path, around.label) in rivals:
+            return UNSURE, f"{_one([*having][0][-1])}, whose object it stands in, has one of the name, and is not the only one"
+        return self._by_classes(file, set(having)) if any(having.values()) else (OTHER, "")
 
-    def _in_one_without_it(self, file, site, around):
-        """The verdict on such a use in the class [around] of the [file], which has none of the family's."""
-        above, outside = self.family.above(around)
-        if outside or "." in around.label:
+    def _having_it(self, file, at, rivals):
+        """{the names of a class: whether what it has is what is renamed} of those that the place [at] of a file of Kotlin stands in an object
+        without a name or an extension of, as far as they have something of the name: one of the [rivals], (path, scope)."""
+        extended, having = _extended_by(file.heads_around(at)), {}
+        for words in [*([extended] if extended else []), *(each for made in file.kotlin_objects_around(at) for each in made)]:
+            near = [each for one, _ in self.family.meant(".".join(words), file.path) for each in (one, *(up for up, _ in self.family.above(one)[0]))]
+            ours = any(map(self._has_it, near))
+            if ours or any((each.path, each.label) in rivals for each in near):
+                having[words] = ours
+        return having
+
+    def _of_one_above(self, file, site, around, above):
+        """The verdict on such a use in a file of Java or Kotlin where the class [around], or one of those [above] it, has another one of the
+        name, which comes before those of the classes around it; None where none has."""
+        rivals = {(node.path, node.scope) for node in self.rivals}
+        if not any((each.path, each.label) in rivals for each in (around, *above)):
             return None
-        if site["receiver"] is None or self._gives_it(file, around, [each for each, _ in above]):
-            return OTHER, ""
-        return UNSURE, f"nothing says what gives {_one(around.name)} the name"
+        if site["receiver"] is not None:  # ``Outer.this.save()`` says itself which class
+            named = file.lang == "java" and re.search(r"[\w$]\s*\.\s*(?:this|super)\s*\.\s*$", file.masked[: file.offset(site["line"], site["at"])][-200:])
+            return None if named else (OTHER, "")
+        if file.lang == "kotlin" and self._is_further_out(around):
+            return UNSURE, f"both {_one(around.name)} and a class around it have one of the name"
+        return OTHER, ""
+
+    def _is_further_out(self, around):
+        """Whether a class around the class [around] has the renamed method."""
+        parts = around.label.split(".")
+        return any(path == around.path and label == ".".join(parts[:n]) for n in range(1, len(parts)) for path, label in (*self.family.types, (self.target.path, self.target.scope)))
 
     def _gives_it(self, file, around, above):
         """Whether the class [around] of the [file], or one of those [above] it, is seen to have something else of the name."""

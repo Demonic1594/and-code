@@ -3733,3 +3733,649 @@ val run: HasSession.() -> Int = { item.save(1) }
 val other: String.() -> Int = { item.save(2) }
 ???? asks about
 app/App.kt:7
+
+#### Kotlin: this in an extension and in a block is not the class around
+$ {"file": "lib/Core.kt", "symbol": "Session.save", "line": 4}
+---- lib/Core.kt
+package lib
+
+open class Session {
+    fun save(x: Int) = x
+}
+
+open class Draft {
+    fun save(x: Int) = x
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+class App {
+    fun save(x: Int) = -x
+
+    fun Session.one() = this.save(1)
+
+    fun Draft.two() = this.save(2)
+
+    fun three(o: Session) = o.apply { this.save(3) }
+
+    fun four(o: Draft) = with(o) { this.save(4) }
+
+    fun five(o: Session) = o.let { this.save(5) }
+
+    fun six() = this.save(6)
+}
+++++ lib/Core.kt
+package lib
+
+open class Session {
+    fun zzNew(x: Int) = x
+}
+
+open class Draft {
+    fun save(x: Int) = x
+}
+++++ app/App.kt
+package app
+
+import lib.*
+
+class App {
+    fun save(x: Int) = -x
+
+    fun Session.one() = this.zzNew(1)
+
+    fun Draft.two() = this.save(2)
+
+    fun three(o: Session) = o.apply { this.zzNew(3) }
+
+    fun four(o: Draft) = with(o) { this.save(4) }
+
+    fun five(o: Session) = o.let { this.save(5) }
+
+    fun six() = this.save(6)
+}
+
+#### Kotlin: this in an object without a name
+$ {"file": "lib/Core.kt", "symbol": "Session.save", "line": 4}
+---- lib/Core.kt
+package lib
+
+open class Session {
+    fun save(x: Int) = x
+}
+
+open class Draft {
+    fun save(x: Int) = x
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+class App {
+    fun save(x: Int) = -x
+
+    fun one() = object : Session() {
+        fun run() = this.save(1)
+    }
+
+    fun two() = object : Draft() {
+        fun run() = this.save(2)
+    }
+}
+++++ lib/Core.kt
+package lib
+
+open class Session {
+    fun zzNew(x: Int) = x
+}
+
+open class Draft {
+    fun save(x: Int) = x
+}
+++++ app/App.kt
+package app
+
+import lib.*
+
+class App {
+    fun save(x: Int) = -x
+
+    fun one() = object : Session() {
+        fun run() = this.zzNew(1)
+    }
+
+    fun two() = object : Draft() {
+        fun run() = this.save(2)
+    }
+}
+
+#### Kotlin: what an extension is for has the name before the class around it
+$ {"file": "app/App.kt", "symbol": "App.save", "line": 6, "leave_unsure": true}
+---- lib/Core.kt
+package lib
+
+open class Session {
+    fun save(x: Int) = x
+}
+
+open class Draft {
+    fun save(x: Int) = x
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+class App {
+    fun save(x: Int) = -x
+
+    fun Session.one() = save(1)
+
+    fun two() = save(2)
+}
+
+class Plain {
+    fun Draft.one() = save(1)
+}
+++++ app/App.kt
+package app
+
+import lib.*
+
+class App {
+    fun zzNew(x: Int) = -x
+
+    fun Session.one() = save(1)
+
+    fun two() = zzNew(2)
+}
+
+class Plain {
+    fun Draft.one() = save(1)
+}
+
+#### Kotlin: a short function is over before the property below it
+$ {"file": "lib/Core.kt", "symbol": "Draft.save", "line": 8, "leave_unsure": true}
+---- lib/Core.kt
+package lib
+
+open class Session {
+    fun save(x: Int) = x
+}
+
+open class Draft {
+    fun save(x: Int) = x
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+class App {
+    private val item = Draft()
+
+    inner class Inner(item: Draft) {
+        fun run() = item.save(1)
+    }
+
+    var other: Session = Session()
+        set(item) {
+            use(item.save(2))
+            field = item
+        }
+}
+++++ lib/Core.kt
+package lib
+
+open class Session {
+    fun save(x: Int) = x
+}
+
+open class Draft {
+    fun zzNew(x: Int) = x
+}
+++++ app/App.kt
+package app
+
+import lib.*
+
+class App {
+    private val item = Draft()
+
+    inner class Inner(item: Draft) {
+        fun run() = item.zzNew(1)
+    }
+
+    var other: Session = Session()
+        set(item) {
+            use(item.save(2))
+            field = item
+        }
+}
+
+#### Kotlin: only what makes an object sees a parameter of its constructor
+$ {"file": "lib/Core.kt", "symbol": "Session.save", "line": 4}
+---- lib/Core.kt
+package lib
+
+open class Session {
+    fun save(x: Int) = x
+}
+
+open class Draft {
+    fun save(x: Int) = x
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+class App {
+    private val item = Draft()
+
+    inner class Inner(item: Session, a: Int = 1) {
+        val size = item.save(1)
+
+        init {
+            use(item.save(2))
+        }
+
+        fun run() = item.save(3)
+    }
+}
+++++ lib/Core.kt
+package lib
+
+open class Session {
+    fun zzNew(x: Int) = x
+}
+
+open class Draft {
+    fun save(x: Int) = x
+}
+++++ app/App.kt
+package app
+
+import lib.*
+
+class App {
+    private val item = Draft()
+
+    inner class Inner(item: Session, a: Int = 1) {
+        val size = item.zzNew(1)
+
+        init {
+            use(item.zzNew(2))
+        }
+
+        fun run() = item.save(3)
+    }
+}
+
+#### Java: only what makes an object sees a parameter of its constructor
+$ {"file": "lib/Session.java", "symbol": "Session.save", "line": 4}
+---- lib/Session.java
+package lib;
+
+public class Session {
+    public int save(int x) {
+        return x;
+    }
+}
+---- lib/Draft.java
+package lib;
+
+public class Draft {
+    public int save(int x) {
+        return x;
+    }
+}
+---- app/App.java
+package app;
+
+import lib.*;
+
+class Base {
+    protected Draft item = new Draft();
+}
+
+class App extends Base {
+    App(Session item) {
+        use(item.save(1));
+    }
+
+    int run() {
+        return item.save(2);
+    }
+}
+
+class Two {
+    Session a = new Session(), item = new Session();
+
+    int run() {
+        return item.save(3);
+    }
+}
+++++ lib/Session.java
+package lib;
+
+public class Session {
+    public int zzNew(int x) {
+        return x;
+    }
+}
+++++ app/App.java
+package app;
+
+import lib.*;
+
+class Base {
+    protected Draft item = new Draft();
+}
+
+class App extends Base {
+    App(Session item) {
+        use(item.zzNew(1));
+    }
+
+    int run() {
+        return item.save(2);
+    }
+}
+
+class Two {
+    Session a = new Session(), item = new Session();
+
+    int run() {
+        return item.zzNew(3);
+    }
+}
+
+#### Java: how far a pattern gives its name
+$ {"file": "lib/Session.java", "symbol": "Session.save", "line": 4, "leave_unsure": true}
+---- lib/Session.java
+package lib;
+
+public class Session {
+    public int save(int x) {
+        return x;
+    }
+}
+---- lib/Draft.java
+package lib;
+
+public class Draft {
+    public int save(int x) {
+        return x;
+    }
+}
+---- app/App.java
+package app;
+
+import lib.*;
+
+class App {
+    private final Draft item = new Draft();
+
+    int one(Object o) {
+        return o instanceof Session item ? item.save(1) : item.save(2);
+    }
+
+    boolean two(Object o) {
+        return o instanceof Session item && item.save(3) > 0 || item.save(4) > 0;
+    }
+
+    boolean three(Object o) {
+        return !(o instanceof Session item) || item.save(5) > 0;
+    }
+
+    int four(Object o) {
+        return add(o instanceof Session item ? 1 : 2, item.save(6));
+    }
+
+    int five(Object o) {
+        if (!(o instanceof Session item) || item.save(7) > 1) {
+            return item.save(8);
+        }
+        return item.save(9);
+    }
+
+    int six(Object o, int n) {
+        if (o instanceof Session item && n > 1) return item.save(10);
+        else return item.save(11);
+    }
+}
+++++ lib/Session.java
+package lib;
+
+public class Session {
+    public int zzNew(int x) {
+        return x;
+    }
+}
+++++ app/App.java
+package app;
+
+import lib.*;
+
+class App {
+    private final Draft item = new Draft();
+
+    int one(Object o) {
+        return o instanceof Session item ? item.zzNew(1) : item.save(2);
+    }
+
+    boolean two(Object o) {
+        return o instanceof Session item && item.zzNew(3) > 0 || item.save(4) > 0;
+    }
+
+    boolean three(Object o) {
+        return !(o instanceof Session item) || item.zzNew(5) > 0;
+    }
+
+    int four(Object o) {
+        return add(o instanceof Session item ? 1 : 2, item.save(6));
+    }
+
+    int five(Object o) {
+        if (!(o instanceof Session item) || item.zzNew(7) > 1) {
+            return item.save(8);
+        }
+        return item.zzNew(9);
+    }
+
+    int six(Object o, int n) {
+        if (o instanceof Session item && n > 1) return item.zzNew(10);
+        else return item.save(11);
+    }
+}
+
+#### Java: a lambda on one side of a choice
+$ {"file": "lib/Session.java", "symbol": "Session.save", "line": 4}
+---- lib/Session.java
+package lib;
+
+public class Session {
+    public int save(int x) {
+        return x;
+    }
+}
+---- lib/Draft.java
+package lib;
+
+public class Draft {
+    public int save(int x) {
+        return x;
+    }
+}
+---- app/App.java
+package app;
+
+import lib.*;
+
+class App {
+    private final Draft item = new Draft();
+
+    Object run(int n) {
+        java.util.function.ToIntFunction<Session> f = n > 1 ? (Session item) -> item.save(1) : k -> item.save(2);
+        return f;
+    }
+}
+++++ lib/Session.java
+package lib;
+
+public class Session {
+    public int zzNew(int x) {
+        return x;
+    }
+}
+++++ app/App.java
+package app;
+
+import lib.*;
+
+class App {
+    private final Draft item = new Draft();
+
+    Object run(int n) {
+        java.util.function.ToIntFunction<Session> f = n > 1 ? (Session item) -> item.zzNew(1) : k -> item.save(2);
+        return f;
+    }
+}
+
+
+#### Kotlin: a class in another one calls what it inherits
+$ {"file": "app/App.kt", "symbol": "App.save", "line": 6, "leave_unsure": true}
+---- lib/Core.kt
+package lib
+
+open class Session {
+    fun save(x: Int) = x
+}
+
+open class Draft {
+    fun save(x: Int) = x
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+class App {
+    fun save(x: Int) = -x
+
+    inner class One : Draft() {
+        fun run() = this.save(1)
+
+        fun up() = super.save(2)
+
+        fun out() = this@App.save(3)
+    }
+
+    fun two() = object : Draft() {
+        fun run() = this.save(4)
+
+        fun up() = super.save(5)
+
+        fun out() = this@App.save(6)
+    }
+
+    inner class Three {
+        fun run() = save(7)
+    }
+}
+++++ app/App.kt
+package app
+
+import lib.*
+
+class App {
+    fun zzNew(x: Int) = -x
+
+    inner class One : Draft() {
+        fun run() = this.save(1)
+
+        fun up() = super.save(2)
+
+        fun out() = this@App.zzNew(3)
+    }
+
+    fun two() = object : Draft() {
+        fun run() = this.save(4)
+
+        fun up() = super.save(5)
+
+        fun out() = this@App.zzNew(6)
+    }
+
+    inner class Three {
+        fun run() = zzNew(7)
+    }
+}
+
+#### Java: a class in another one calls what it inherits
+$ {"file": "app/App.java", "symbol": "App.save", "line": 6}
+---- lib/Session.java
+package lib;
+
+public class Session {
+    public int save(int x) {
+        return x;
+    }
+}
+---- lib/Draft.java
+package lib;
+
+public class Draft {
+    public int save(int x) {
+        return x;
+    }
+}
+---- app/App.java
+package app;
+
+import lib.*;
+
+class App {
+    int save(int x) {
+        return -x;
+    }
+
+    class One extends Draft {
+        int run() {
+            return save(1) + this.save(2) + super.save(3) + App.this.save(4);
+        }
+    }
+
+    class Two {
+        int run() {
+            return save(5);
+        }
+    }
+}
+++++ app/App.java
+package app;
+
+import lib.*;
+
+class App {
+    int zzNew(int x) {
+        return -x;
+    }
+
+    class One extends Draft {
+        int run() {
+            return save(1) + this.save(2) + super.save(3) + App.this.zzNew(4);
+        }
+    }
+
+    class Two {
+        int run() {
+            return zzNew(5);
+        }
+    }
+}
+
