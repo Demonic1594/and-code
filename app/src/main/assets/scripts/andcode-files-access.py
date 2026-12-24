@@ -1,13 +1,16 @@
 """Where the files server's tools may read (no tools of its own; andcode-files-mcp.py loads it).
 
 The chat's project and ``/workspace`` are free, as they always were: the folder the server runs in, the
-work tree around it, the repository's other work trees, and what a link inside them leads to. Any other
-path is the user's to decide, by the rules under Settings, Privacy, Native tool access: the app is asked over a file
+work tree around it, the repository's other work trees, and what a link inside those leads to (one
+elsewhere in ``/workspace`` that leads out of it is asked about as the path it names). Any other path is the user's to decide, by the rules under Settings, Privacy, Native tool access: the app is asked over a file
 bridge (see andcode_bridge.py), and answers that the read may go on, that a rule or the user refuses it,
 or that the user is being asked now and the agent should call again once they answered. The rules stay in
 the app: an answer says nothing of them but what it means for these paths.
 
-Paths are compared by what they really name, so neither ``..`` nor a link gets round a rule. All paths a
+Paths are compared by what they really name, so neither ``..`` nor a link gets round a rule. What the
+server finds by itself is never asked about: a link that a listing meets, or a definition that a language
+server names, is left out where the call may not read it (see readable), and AndCode's own folders always
+are, below `/workspace` too. All paths a
 call names go in one question, so an agent that reads ten files of a folder asks once. Where the app
 cannot be asked, nothing is read and the agent is sent to its own read tool, which has its own
 permissions. The editing tools never ask: they write in the project alone, so they refuse such a path
@@ -70,13 +73,43 @@ def require(given, real):
     """Raises unless the call may read [real], the real path of [given]. Every tool's paths come through here,
     so a path that begin() did not find among the arguments is asked about too, only later."""
     given, real = str(given), str(real)
-    if _free(given, real):
-        return
-    if any(real == path or folder and inside(real, path) for path, folder in getattr(_call, "allowed", {}).items()):
+    if _free(given, real) or _allowed(real):
         return
     if getattr(_call, "writes", False):
         raise S["ToolError"](f"{real} is outside the project ({os.path.realpath(os.getcwd())}); nothing was written. Edit it with your own tools.")
     _ask({real: os.path.isdir(real)})
+
+
+def _allowed(real):
+    """Whether the app allowed this call to read [real]."""
+    return any(real == path or folder and inside(real, path) for path, folder in getattr(_call, "allowed", {}).items())
+
+
+def readable(path):
+    """Whether the call may read [path], which the server found by itself; the app is not asked."""
+    real = os.path.realpath(path)
+    return _free(str(path), real) or _allowed(real)
+
+
+def own(path):
+    """Whether the absolute [path] is one of AndCode's own folders or in one, as it is written."""
+    path = os.fspath(path)
+    return any(inside(path, folder) for folder in OWN)
+
+
+def own_below(folder):
+    """AndCode's own folders in [folder], which a search of it leaves out."""
+    return [path for path in OWN if inside(path, os.fspath(folder))]
+
+
+def withheld(path):
+    """Whether what is in [path], a file met on the way, is not to be read: one of AndCode's own, or a link that leads
+    where the call may not read. A helper thread knows no call: what it is given was listed for one already."""
+    if own(path):
+        return True
+    if not os.path.islink(path):
+        return False
+    return not readable(path) if hasattr(_call, "allowed") else own(os.path.realpath(path))
 
 
 def _named(args):
@@ -143,8 +176,10 @@ def _work_trees(here):
         common = os.path.realpath(os.path.join(git, _first_line(os.path.join(git, "commondir")) or "."))
         linked = _linked_trees(common)
         main = os.path.dirname(common)
-        if git == common or top in linked:
-            trees += linked + ([main] if _git_dir(main) == common else [])
+        holds = _git_dir(main) == common
+        # The repository's own folder, or a work tree that it lists: not one whose .git only points there.
+        if top in linked or holds and main == os.path.realpath(top):
+            trees += linked + ([main] if holds else [])
     return [tree for tree in trees if not inside(HOME, tree)]
 
 

@@ -179,9 +179,10 @@ def _git(top, *args, timeout=15):
 class Repo:
     """A work tree, or a plain folder, and where its notes and symbols are kept."""
 
-    def __init__(self, path):
+    def __init__(self, path, alone=False):
+        """The repository [path] is in; with [alone], its folder for itself."""
         start = path if path.is_dir() else path.parent
-        top = _git(start, "rev-parse", "--show-toplevel")
+        top = None if alone else _git(start, "rev-parse", "--show-toplevel")
         self.is_git = top is not None
         self.top = Path(top).resolve() if top else start.resolve()
         common = _git(self.top, "rev-parse", "--git-common-dir") if self.is_git else None
@@ -193,6 +194,14 @@ class Repo:
         else:
             identity = "dir:" + str(self.top)
         self.home = _store() / _digest(identity)
+
+
+def _repo_of(args):
+    """The repository around the call's path, or that folder alone where the call may not read all of the repository: an
+    answer for a folder is none for what lies above it, and git's own settings can name any folder as the top."""
+    target = _g["_resolve"](args.get("path"))
+    repo = Repo(target)
+    return repo if _g["ACCESS"].readable(repo.top) else Repo(target, alone=True)
 
 
 # ----------------------------------------------------------------------------- detection
@@ -221,11 +230,14 @@ def _files(repo):
     if repo.is_git:
         listed = _g["_run"](["git", "-C", str(repo.top), "ls-files", "-z", "-co", "--exclude-standard"], timeout=60)
         if listed is not None and listed[0] == 0:
-            return sorted({name.replace("/", os.sep) for name in listed[1].split("\0") if name and not name.endswith("/")})
+            names = {name.replace("/", os.sep) for name in listed[1].split("\0") if name and not name.endswith("/")}
+            return sorted(name for name in names if not _g["ACCESS"].own(os.path.join(repo.top, name)))
     return [_g["_rel"](path, repo.top) for path in _g["list_files"](repo.top)]
 
 
 def _read(path, limit=400_000):
+    if _g["ACCESS"].withheld(path):
+        return ""
     try:
         if path.stat().st_size > limit:
             return ""
@@ -1039,8 +1051,7 @@ def _render(repo, profile, notes, warming, max_chars):
 
 
 def tool_repo_profile(args):
-    target = _g["_resolve"](args.get("path"))
-    repo = Repo(target)
+    repo = _repo_of(args)
     profile = _profile(repo)
     with _lock:
         # Its symbol cache may have been opened before this repository had a profile.
@@ -1114,7 +1125,7 @@ def _wait_for(held):
 
 
 def tool_repo_note(args):
-    repo = Repo(_g["_resolve"](args.get("path")))
+    repo = _repo_of(args)
     path = repo.home / "notes.json"
     add = args.get("add")
     remove = args.get("remove")

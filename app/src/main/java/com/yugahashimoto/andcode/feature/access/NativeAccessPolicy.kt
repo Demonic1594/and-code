@@ -161,8 +161,9 @@ object NativeAccessPolicy {
     ): Boolean {
         val clean = canonical(path) ?: return false
         val trimmedPattern = sharedStorageName(pattern.trim())
-        if (trimmedPattern.endsWith("/**") && clean == trimmedPattern.removeSuffix("/**")) return true
-        return globRegex(trimmedPattern).matches(clean)
+        val folder = trimmedPattern.removeSuffix("/**")
+        if (folder != trimmedPattern && clean.equals(folder, ignoreCase = isDeviceStorage(clean))) return true
+        return globRegex(trimmedPattern, isDeviceStorage(clean)).matches(clean)
     }
 
     /** Whether [pattern] matches [path] and, for a [folder], everything in it. */
@@ -179,11 +180,12 @@ object NativeAccessPolicy {
     ): Boolean {
         val wanted = sharedStorageName(pattern.trim()).split('/').filter { it.isNotEmpty() && it != "." }
         val names = folder.split('/').filter { it.isNotEmpty() }
+        val ignoreCase = isDeviceStorage(folder)
         names.forEachIndexed { level, name ->
             val part = wanted.getOrNull(level) ?: return false
             // From here on it matches at any depth.
-            if ("**" in part) return globRegex(part.substringBefore("**") + "*").matches(name)
-            if (!globRegex(part).matches(name)) return false
+            if ("**" in part) return globRegex(part.substringBefore("**") + "*", ignoreCase).matches(name)
+            if (!globRegex(part, ignoreCase).matches(name)) return false
         }
         return wanted.size > names.size
     }
@@ -207,7 +209,11 @@ object NativeAccessPolicy {
         root: String,
     ): Boolean = path == root || root == "/" || path.startsWith("$root/")
 
-    private fun globRegex(pattern: String): Regex {
+    /** [pattern] as a regex. Shared storage does not tell upper from lower case, so there a rule may not either. */
+    private fun globRegex(
+        pattern: String,
+        ignoreCase: Boolean,
+    ): Regex {
         val out = StringBuilder()
         var index = 0
         while (index < pattern.length) {
@@ -224,6 +230,6 @@ object NativeAccessPolicy {
             }
             index++
         }
-        return Regex(out.toString())
+        return if (ignoreCase) Regex(out.toString(), RegexOption.IGNORE_CASE) else Regex(out.toString())
     }
 }

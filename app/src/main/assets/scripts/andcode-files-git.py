@@ -530,6 +530,7 @@ def _trim(lines, cap, whole_first=True):
     return out, 0
 
 
+# Each kind of diff and its budget; the complexity predates the reads outside the project being asked about. skipcq: PY-R1000
 def tool_git_diff(args):
     top, rel, _ = _repo(args)
     max_chars = S._int(args, "max_chars", DEFAULT_GIT_CHARS, low=1000, high=200000)
@@ -540,6 +541,7 @@ def tool_git_diff(args):
     if isinstance(extra, str):
         extra = [extra]
     specs = _pathspecs(top, rel, extra)
+    specs += [f":(top,exclude,literal){os.path.relpath(path, top)}" for path in S.ACCESS.own_below(top)]
     commit = args.get("commit")
     base = args.get("base")
     staged = args.get("staged") is True

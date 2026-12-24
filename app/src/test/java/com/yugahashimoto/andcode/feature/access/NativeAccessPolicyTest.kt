@@ -130,6 +130,17 @@ class NativeAccessPolicyTest {
     }
 
     @Test
+    fun `on shared storage a rule holds whatever the case, as the files do`() {
+        val all = rule("/**", AccessEffect.ALLOW)
+        val photos = rule("/sdcard/DCIM/**", AccessEffect.DENY)
+        listOf("/sdcard/dcim", "/storage/emulated/0/Dcim/a.jpg").forEach { path ->
+            assertTrue(path, NativeAccessPolicy.decide(NativeTool.READ_FILES, path, listOf(all, photos)) is AccessVerdict.Deny)
+        }
+        assertTrue(folder("/sdcard/dcim/2026", all, photos) is AccessVerdict.Deny)
+        assertEquals(AccessVerdict.Allow, folder("/root/Builds", all, rule("/root/builds/**", AccessEffect.DENY)))
+    }
+
+    @Test
     fun `a folder that holds AndCode's own folders is refused whatever the rules say`() {
         val all = rule("/**", AccessEffect.ALLOW)
         listOf("/", "/root", "/root/.local", "/root/.andcode").forEach { assertTrue(it, folder(it, all) is AccessVerdict.Deny) }

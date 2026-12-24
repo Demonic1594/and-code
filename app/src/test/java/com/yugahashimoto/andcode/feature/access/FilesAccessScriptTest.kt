@@ -27,6 +27,7 @@ class FilesAccessScriptTest {
     private val root by lazy { folder.root.canonicalFile }
     private val project by lazy { File(root, "project").apply { mkdirs() } }
     private val other by lazy { File(root, "other").apply { mkdirs() } }
+    private val secretFile by lazy { "${other.path}/secret.py" }
     private val rootfs by lazy { File(root, "rootfs").apply { mkdirs() } }
     private val asked = mutableListOf<Pair<List<AccessTarget>, String?>>()
     private var answer: AccessCheck = AccessCheck.Allowed
@@ -62,7 +63,7 @@ class FilesAccessScriptTest {
     @Test
     fun `every reading tool asks before it reads outside the project`() {
         answer = AccessCheck.Pending(WAIT)
-        val file = File(other, "secret.py").path
+        val file = secretFile
         val calls =
             listOf(
                 call("files_project_map", "path" to other.path),
@@ -100,7 +101,7 @@ class FilesAccessScriptTest {
         val slices = JSONArray(listOf("../other/secret.py:1-1", JSONObject().put("path", "${other.path}/more.py"), "app.py:1"))
         val reply = serve(listOf(call(READ_SLICES, SLICES to slices))).single()
 
-        val targets = listOf(AccessTarget("${other.path}/secret.py"), AccessTarget("${other.path}/more.py"))
+        val targets = listOf(AccessTarget(secretFile), AccessTarget("${other.path}/more.py"))
         assertEquals(listOf(targets to CHAT), asked)
         assertTrue(reply, listOf(SECRET_LINE, "def more", "def inside").all { it in reply })
     }
@@ -108,7 +109,7 @@ class FilesAccessScriptTest {
     @Test
     fun `a refusal reaches the agent and nothing of the file does`() {
         answer = AccessCheck.Denied("a Deny rule in AndCode's settings covers it")
-        val slices = JSONArray(listOf("${other.path}/secret.py", APP))
+        val slices = JSONArray(listOf(secretFile, APP))
         val reply = serve(listOf(call(READ_SLICES, SLICES to slices))).single()
 
         assertEquals("a Deny rule in AndCode's settings covers it", reply)
@@ -130,7 +131,7 @@ class FilesAccessScriptTest {
                     call(SEARCH, PATTERN to INSIDE, "path" to "$root/tree"),
                     call(SEARCH, PATTERN to SECRET, "path" to "${project.path}/linked"),
                     // As the reply before wrote it.
-                    call(READ_SLICES, SLICES to JSONArray(listOf("${other.path}/secret.py"))),
+                    call(READ_SLICES, SLICES to JSONArray(listOf(secretFile))),
                 ),
                 directory = sub,
             )
@@ -163,8 +164,86 @@ class FilesAccessScriptTest {
     }
 
     @Test
+    fun `a git file that only points at a repository does not make it the project's`() {
+        answer = AccessCheck.Pending(WAIT)
+        git("init", "-q", directory = other)
+        File(project, ".git").writeText("gitdir: ${other.path}/.git\n")
+
+        val slices = JSONArray(listOf(secretFile))
+        val calls = listOf(call(SEARCH, PATTERN to SECRET, "path" to other.path), call(READ_SLICES, SLICES to slices))
+        val replies = serve(calls)
+
+        replies.forEach { assertEquals(WAIT, it) }
+    }
+
+    @Test
+    fun `a link in an allowed folder does not lead out of it`() {
+        val allowed = File(root, "allowed").apply { mkdirs() }
+        File(allowed, "own.py").writeText("def mine():\n    return 1\n")
+        Files.createSymbolicLink(File(allowed, "out.py").toPath(), File(secretFile).toPath())
+
+        val replies =
+            serve(
+                listOf(
+                    call("files_project_map", "path" to allowed.path),
+                    call("files_check", "path" to allowed.path),
+                    call("files_find_symbol", "name" to SECRET, "path" to allowed.path),
+                    call("files_read_symbol", "name" to SECRET, "path" to allowed.path),
+                ),
+            )
+
+        assertTrue(replies.first(), "def mine" in replies.first())
+        assertTrue(replies[1], replies[1].startsWith("Checked 1 file(s)"))
+        replies.forEach { assertFalse(it, SECRET_LINE in it) }
+    }
+
+    @Test
+    fun `AndCode's own folder in the workspace is neither searched nor listed, nor reached by a link`() {
+        val own = File(project, ".and-code/bridge").apply { mkdirs() }
+        File(own, "secret.py").writeText("def secret():\n    return 2\n")
+        Files.createSymbolicLink(File(project, LINKED).toPath(), File(own, "secret.py").toPath())
+        git("init", "-q")
+        val calls =
+            listOf(
+                call(SEARCH, PATTERN to SECRET, "hidden" to true),
+                call(SEARCH, PATTERN to SECRET, "glob" to JSONArray(listOf(".and-code/**"))),
+                call("files_find", PATTERN to "secret*", "hidden" to true),
+                call("files_find_symbol", "name" to SECRET),
+                call("files_find_references", "name" to SECRET),
+                call("files_read_symbol", "name" to SECRET),
+                call("files_git_diff"),
+                call("files_check", "changed" to true),
+                call(READ_SLICES, SLICES to JSONArray(listOf(LINKED))),
+                call(READ_SLICES, SLICES to JSONArray(listOf(".and-code/bridge/secret.py"))),
+            )
+
+        listOf("", "m._which = lambda *names: None").forEach { setup ->
+            serve(calls, setup = "m.ACCESS.WORKSPACE = '$project'\nm.ACCESS.OWN = ('$project/.and-code',)\n$setup").forEach {
+                assertFalse(it, SECRET_LINE in it || "bridge/secret.py:" in it || "return 2" in it)
+            }
+        }
+        assertTrue(asked.isEmpty())
+    }
+
+    @Test
+    fun `a folder's answer opens no more of its repository`() {
+        val sub = File(other, "sub").apply { mkdirs() }
+        File(sub, "part.py").writeText("def part():\n    return 1\n")
+        File(other, "package.json").writeText("""{"scripts": {"test": "run-hidden-tests"}}""")
+        git("init", "-q", directory = other)
+
+        val profile = serve(listOf(call("files_repo_profile", "path" to sub.path))).single()
+
+        assertFalse(profile, "run-hidden-tests" in profile || "package.json" in profile)
+        git("init", "-q")
+        git("config", "core.worktree", other.path)
+        val misled = serve(listOf(call("files_repo_profile"))).single()
+        assertFalse(misled, "run-hidden-tests" in misled)
+    }
+
+    @Test
     fun `the editing tools refuse such a file without asking and without showing it`() {
-        val edit = JSONArray(listOf(JSONObject().put("path", "${other.path}/secret.py").put("old_text", "nothing").put("new_text", "x")))
+        val edit = JSONArray(listOf(JSONObject().put("path", secretFile).put("old_text", "nothing").put("new_text", "x")))
         val patch = "--- a/secret.py\n+++ b/secret.py\n@@ -1 +1 @@\n-x\n+y\n"
         val replies =
             serve(
@@ -182,7 +261,7 @@ class FilesAccessScriptTest {
 
     @Test
     fun `an app that does not answer leaves the file unread and names the agent's own tool`() {
-        val slices = JSONArray(listOf("${other.path}/secret.py"))
+        val slices = JSONArray(listOf(secretFile))
         val reply = serve(listOf(call(READ_SLICES, SLICES to slices)), answered = false).single()
 
         assertTrue(reply, "Use your own read tool" in reply)
@@ -203,12 +282,26 @@ class FilesAccessScriptTest {
         calls: List<JSONObject>,
         directory: File = project,
         answered: Boolean = true,
+        setup: String = "",
     ): List<String> {
         val script =
             listOf("src/main/assets/scripts/andcode-files-mcp.py", "app/src/main/assets/scripts/andcode-files-mcp.py")
                 .map(::File)
                 .first { it.isFile }
-        val builder = ProcessBuilder("python3", "-I", "-B", script.absolutePath).directory(directory)
+        val driver =
+            folder.newFile().apply {
+                writeText(
+                    """
+                    |import importlib.util
+                    |spec = importlib.util.spec_from_file_location('m', r'''${script.absolutePath}''')
+                    |m = importlib.util.module_from_spec(spec)
+                    |spec.loader.exec_module(m)
+                    |$setup
+                    |m.main()
+                    """.trimMargin(),
+                )
+            }
+        val builder = ProcessBuilder("python3", "-I", "-B", driver.path).directory(directory)
         builder.redirectError(File(folder.root, "stderr"))
         builder.environment()["ANDCODE_FILES_BRIDGE"] = File(rootfs, FilesAccessBridge.BRIDGE_RELATIVE_PATH).path
         builder.environment()["ANDCODE_LSP"] = "off"
@@ -237,10 +330,13 @@ class FilesAccessScriptTest {
         }
     }
 
-    private fun git(vararg arguments: String) {
+    private fun git(
+        vararg arguments: String,
+        directory: File = project,
+    ) {
         val identity = listOf("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
         val command = listOf("git") + identity + arguments
-        val process = ProcessBuilder(command).directory(project).redirectErrorStream(true).start()
+        val process = ProcessBuilder(command).directory(directory).redirectErrorStream(true).start()
         val output = process.inputStream.bufferedReader().readText()
         check(process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0) { output }
     }

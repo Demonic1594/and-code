@@ -128,7 +128,8 @@ def _project_top(root):
     """How far up from [root], the folder asked about, its runners are looked for: to the top of its git work tree, or
     outside git to the current folder. A Gradle module's settings and wrapper lie above it, and a package's node_modules."""
     here = Path.cwd()
-    return _up_to(root, Path(root.anchor), (".git",)) or (here if here in root.parents else root)
+    top = _up_to(root, Path(root.anchor), (".git",)) or (here if here in root.parents else root)
+    return top if S.ACCESS.readable(top) else root
 
 
 def _is_test(path, root):

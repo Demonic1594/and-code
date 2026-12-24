@@ -386,7 +386,9 @@ def _read_bytes(path, limit, sniff=None):
     """The bytes of [path] with one open, one fstat and plain reads, or None when it is over [limit] bytes or
     can't be read. Python's open() adds an fstat, an lseek and an ioctl per file. Under PRoot each system
     call stops the process for the tracer, and the per-file calls were most of a symbol search there. With
-    [sniff], only that many bytes are read."""
+    [sniff], only that many bytes are read. None too for a file met on the way that the call may not read."""
+    if ACCESS.own(path) or os.fspath(path) not in _PLAIN and ACCESS.withheld(path):
+        return None
     try:
         fd = os.open(path, _OPEN_FLAGS)
     except OSError:
@@ -534,7 +536,12 @@ def list_files(root):
     if root.is_file():
         return [root]
     names = _git_files(root)
-    return sorted(_regular_files(root)) if names is None else _existing(root, names)
+    return _shown(sorted(_regular_files(root)) if names is None else _existing(root, names))
+
+
+def _shown(files):
+    """[files], as a walk or git listed them, without AndCode's own and the links that lead where the call may not read."""
+    return [path for path in files if not (ACCESS.own(path) or os.fspath(path) not in _PLAIN and ACCESS.withheld(path))]
 
 
 def _matches(path, base, globs):
@@ -1102,6 +1109,7 @@ def _relative_module(target, module, language, project):
     return next((stem for stem in stems if stem.is_file()), None)
 
 
+# Each kind of import line; the complexity predates the reads outside the project being asked about. skipcq: PY-R1000
 def _imported_definition(target, number, name, project):
     """
     Where [name] is declared when line [number] of [target] only imports it, as (path, line): the relative module
@@ -1133,7 +1141,7 @@ def _imported_definition(target, number, name, project):
     if imported is None:
         return None
     source = _relative_module(target, module, language, project)
-    if source is None:
+    if source is None or not ACCESS.readable(source):
         return None
     symbols = symbols_for([source]).get(str(_canonical(source)))
     if not symbols:
@@ -1171,6 +1179,9 @@ def _definition_at(name, at, project):
     cache = {}
     out = [f"{name!r} at {_show(path)}:{line} is defined at ({server}):"]
     for target, number, _ in found:
+        if not ACCESS.readable(target):
+            out.append(f"{_show(target)}:{number} (outside the project; name it as file to read it)")
+            continue
         declared = _imported_definition(Path(target), number, name, project)
         if declared is not None:
             out.append(f"{_show(declared[0])}:{declared[1]}: {_shorten(_line_of(declared[0], declared[1], cache))}")
@@ -2090,7 +2101,10 @@ def _grep(root, base, cmd_flags, pattern, fresh, read=_rg_matches):
     installed, for the caller's plain-Python fallback.
     """
     global _LAST_SEARCH
-    if fresh is not True:
+    owned = ACCESS.own_below(root)
+    # Last, so that no glob of the call's brings them back. The index knows nothing of them.
+    cmd_flags = [*cmd_flags, *(part for path in owned for part in ("-g", "!/" + os.path.relpath(path, base)))]
+    if fresh is not True and not owned:
         ready = _tgrep_ready(root)
         if ready is not None:
             binary, index, flags, top, status = ready
@@ -2558,8 +2572,8 @@ def _searched_files(root, args, skipped):
     except ValueError as exc:
         raise ToolError(str(exc)) from exc
     if names is None:
-        return sorted(_regular_files(root, chooser.takes, skipped)), False
-    return _existing(root, [name for name in names if chooser.takes_file(name)]), True
+        return _shown(sorted(_regular_files(root, chooser.takes, skipped))), False
+    return _shown(_existing(root, [name for name in names if chooser.takes_file(name)])), True
 
 
 def _brought_back(root, names):
@@ -2886,6 +2900,7 @@ def _fd_narrowing(root, narrow):
     return args
 
 
+# fd, or a walk of its own; the complexity predates the reads outside the project being asked about. skipcq: PY-R1000
 def _find_candidates(root, kind, max_depth, hidden, narrow=None):
     fd = _which("fd", "fdfind")
     if fd:
@@ -2906,7 +2921,7 @@ def _find_candidates(root, kind, max_depth, hidden, narrow=None):
             cmd += narrowing + [".", str(root)]
         result = _run(cmd)
         if result is not None and result[0] == 0:
-            return sorted(Path(line.rstrip("/")) for line in result[1].splitlines() if line)
+            return sorted(Path(line.rstrip("/")) for line in result[1].splitlines() if line and not ACCESS.own(line.rstrip("/")))
     found = []
     root_depth = len(root.parts)
     if kind == "file" and max_depth is None and not hidden:
@@ -2923,7 +2938,7 @@ def _find_candidates(root, kind, max_depth, hidden, narrow=None):
             found.extend(
                 Path(current, n) for n in names if (hidden or not n.startswith(".")) and (kind != "file" or Path(current, n).is_file())
             )
-    return sorted(found)
+    return sorted(path for path in found if not ACCESS.own(path))
 
 
 # ----------------------------------------------------------------------------- checks
@@ -3256,7 +3271,7 @@ def _changed_files(root):
         path = (git_root / name).resolve()
         if path.is_file() and (path == root_resolved or root_resolved in path.parents):
             files.append(path)
-    return files
+    return _shown(files)
 
 
 # ----------------------------------------------------------------------------- linters
@@ -4334,6 +4349,7 @@ def _builds_for(args):
     return LSP.allowing_builds(allowed)
 
 
+# Each argument that may name the file; the complexity predates the reads outside the project being asked about. skipcq: PY-R1000
 def _warm_language_server(name, args):
     """
     Starts, in the background, the language server for the first source file a read or edit names, so
@@ -4354,7 +4370,7 @@ def _warm_language_server(name, args):
                 continue
             path = Path(os.path.expanduser(given))
             path = path if path.is_absolute() else Path.cwd() / path
-            if path.is_file() and LSP.spec_for(str(path)) is not None:
+            if path.is_file() and LSP.spec_for(str(path)) is not None and ACCESS.readable(path):
                 LSP.warm(str(path.resolve()), str(Path.cwd()))
                 return
     except Exception:  # noqa: BLE001, S110 - starting a server early is a best effort
