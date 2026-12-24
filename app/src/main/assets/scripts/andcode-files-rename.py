@@ -2715,7 +2715,7 @@ class _Rename:
         return OTHER, ""
 
     def _as_followed(self, file, number, column, said):
-        """The verdict [said] of the text on a use of a method of a script, or the one of the file's syntax tree where that is as sure of another:
+        """The verdict [said] of the text on a use of a member in a script, or the one of the file's syntax tree where that is as sure of another:
         it knows the block, the function or the type that a value of the name belongs to. What an interface has may be of the renamed class."""
         hit = self._read_in_a_script(file, number, column)
         if hit is None:
@@ -2731,10 +2731,13 @@ class _Rename:
     def _read_in_a_script(self, file, number, column):
         """The site of a member's name at [column] of line [number] by the syntax tree of a script, where that finds what is declared for it; None
         elsewhere, and for ``{ name }``, which is both a value and a key."""
-        if self.kin != "js" or file.reading is None or not self.target.member or re.match(r"\s*(?:[,}]|$)", file.line(number)[column + len(self.name) :]):
+        if self.kin != "js" or file.reading is None or re.match(r"\s*(?:[,}]|$)", file.line(number)[column + len(self.name) :]):
             return None
         hit = self.graph._tree_hit(file.path, file.model, file.reading, file.source, number, self.name, column)  # skipcq: PYL-W0212
-        return hit[0] if hit is not None and self.graph._server("SCRIPTS").is_settled(hit[0]) else None  # skipcq: PYL-W0212
+        if hit is None or not self.target.member and not hit[0]["use"][3]:
+            return None  # a name alone is judged by the tree already
+        scripts = self.graph._server("SCRIPTS")  # skipcq: PYL-W0212
+        return hit[0] if scripts.is_settled(hit[0]) and (self.target.member or not scripts.keeps_its_entry(hit[0])) else None
 
     def _is_of_an_interface(self, node):
         """Whether the definition [node] is what an interface or a type of TypeScript has under the name."""
@@ -3369,10 +3372,10 @@ class _Rename:
         hit = graph._tree_hit(file.path, file.model, file.reading, file.source, number, self.name, column)  # skipcq: PYL-W0212
         if hit is not None:
             site = dict(hit[0], at=column)
-            if self.kin == "js" and self.target.member and site["use"][3]:
-                # The text says what is asked, as it does without a tree; that only corrects what the text is sure of (_as_followed).
-                del site["use"]
+            if self.kin == "js" and site["use"][3]:
                 site["receiver"] = site["receiver"] or "<expr>"  # ``all.get("a")!.save()``, or a chain of several lines
+                if self.target.member:
+                    del site["use"]  # the text says what is asked, as without a tree, which only corrects what that is sure of (_as_followed)
             return site, self._caller(file, number, hit[1])
         called = graph._CALL_AFTER.match(file.line(number), column + len(self.name))  # skipcq: PYL-W0212
         if file.reading["err"] and (called or file.misread(number, column)) or self.kin == "js" and self._is_no_declaration(file, number, column):
@@ -3884,8 +3887,7 @@ class _Rename:
         rivals = self._rivals_there(file, site, caller)
         other, rival = max(((self._rate(site, node, file, caller), at) for at, node in enumerate(rivals)), default=(OTHER, 0))
         if not mine:
-            sure = other == EXACT and self.kin == "js" and "use" in site  # by the tree: ``a.save()`` where a value hides the module ``a``
-            return (OTHER, "") if sure else self._unplaced(file, site)
+            return self._unplaced_in_a_script(file, site, other) if self.kin == "js" and "use" in site else self._unplaced(file, site)
         if other > mine:
             return OTHER, ""
         if mine == UNSURE:
@@ -3909,6 +3911,8 @@ class _Rename:
         if self.extension and (site["receiver"] or "").startswith("<new>:"):
             site = dict(site, receiver="<expr>")  # what is made there is a value like another
         edge = self.graph._tree_edge(site, node, self.alone, everyone, everyone)  # skipcq: PYL-W0212
+        if edge and self.kin == "js" and self.graph._server("SCRIPTS").keeps_its_entry(site):  # skipcq: PYL-W0212
+            return OTHER
         if edge is None:
             edge = self.graph.assess(site, node, file.model, caller, self.root, self.alone)
         return edge or OTHER
@@ -4339,6 +4343,14 @@ class _Rename:
         if declared in near or "typealias" in kinds or not kinds:
             return None
         return None if any(self.graph._is_subtype(declared, name, site["model"], self.target) for name in near) else (OTHER, "")  # skipcq: PYL-W0212
+
+    def _unplaced_in_a_script(self, file, site, other):
+        """As _unplaced, but that the tree knows of ``a.save()`` where a value hides the module ``a``, so that it is of [other] sureness another's, or
+        where that is an entry of an object which keeps its name."""
+        said = self._unplaced(file, site)
+        if other == EXACT or said[0] != UNSURE and self.graph._server("SCRIPTS").keeps_its_entry(site):  # skipcq: PYL-W0212
+            return OTHER, ""
+        return said
 
     def _unplaced(self, file, site):
         """The verdict on a use the graph ties to none of the definitions renamed: that it is another's, unless it comes

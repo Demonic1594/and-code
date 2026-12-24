@@ -185,8 +185,12 @@ def _follow(path, module, what):
 
 
 def _whole(path):
-    """What ``require`` or ``import *`` gives of the file [path]: what it exports as one, else all of its exports."""
-    return _exported(path, "=") or [("all", path)]
+    """What ``require`` or ``import *`` gives of the file [path]: what it exports as one, with what is put on that (``module.exports.name = …``), else
+    all of its exports."""
+    found, said = _exported(path, "="), _read(path)
+    rows = said["exports"] if said is not None else ()
+    whole = {"=", "default"}.union(*(said["has"].get(what[1], ()) for name, how, what in rows if name == "=" and how == "is" and what is not None and what[0] == "lit"))
+    return found if found and all(name in whole for name, _, _ in rows) else [*found, ("all", path)]
 
 
 def _exported(path, name):
@@ -396,7 +400,9 @@ def _all_called(values, deep):
 
 
 def _called(value, deep):
-    """What calling [value] gives."""
+    """What calling [value] gives; nothing for a module, beside which stands what it exports as one."""
+    if value[0] == "all":
+        return []
     if value[0] == "function":
         return _means(value[1], value[2][1], deep)
     if value[0] in ("one", "object"):
@@ -411,7 +417,9 @@ def _call_of(path, typed, deep):
 
 
 def _made(value, deep):
-    """What ``new`` makes of [value]."""
+    """What ``new`` makes of [value]; see _called for a module."""
+    if value[0] == "all":
+        return []
     if value[0] == "class":
         return [("one", *value[1:])]
     if value[0] == "function" and value[3] is not None:
@@ -444,7 +452,7 @@ def _given_to(path, typed, deep):
 def _member_values(value, name, deep):
     """What the member [name] of [value] is."""
     if value[0] == "all":
-        return _named_by(_exported(value[1], name) or [None], lambda target: _value_at(target, deep))
+        return _named_by(_exported(value[1], name), lambda target: _value_at(target, deep))
     if value[0] == "list":
         return [_of_a_list(value, name)]
     if value[0] == "class" and name == "prototype":
@@ -791,6 +799,51 @@ def _place_of(candidate):
     return known[key]
 
 
+def _is_an_entry(path, at):
+    """Whether the member at [at] of the file [path] is an entry of an object literal."""
+    holder = _holder_of(path, at)
+    return holder is not None and holder[0] == "object"
+
+
+def _named_in(found):
+    """The places that the entries among [found] name: the function ``save`` of the entry in ``module.exports = { save }``."""
+    named, todo = set(), [each for each in found if _is_an_entry(*each)]
+    while todo:
+        path, at = todo.pop()
+        typed = _read(path)["types"].get(at)
+        if typed is None or typed[0] != "of" or typed[1].endswith("."):
+            continue
+        before, _, last = typed[1].rpartition(".")
+        if before:
+            targets = [target for value in _means(path, ("of", before, typed[2])) for target in _inside(value, last)]
+        else:
+            targets = [target for row in _row_of(path, typed[2], last, "v") for target in _targets(path, row)]
+        more = _told(targets)[0] - named
+        named |= more
+        todo += [each for each in more if _is_an_entry(*each)]
+    return named
+
+
+def _named_by_entries(site):
+    """As _named_in, for what the use [site] is found to reach; worked out once a use."""
+    if "named" not in site:
+        site["named"] = _named_in(_meaning(site)[0])
+    return site["named"]
+
+
+def keeps_its_entry(site):
+    """Whether the use [site] names the entry of an object that no module exports as itself: ``api.save()`` of ``const api = { save }``, which keeps its
+    name where the function gets another."""
+    return bool(_asked(_keeps_its_entry, site))
+
+
+def _keeps_its_entry(site):
+    for path, at in _meaning(site)[0] if _named_by_entries(site) else ():
+        if _is_an_entry(path, at) and not any(how == "is" and what == ("lit", _holder_of(path, at)[2]) for _, how, what in _read(path)["exports"]):
+            return True
+    return False
+
+
 def _level(site, candidate, peers):
     if candidate.lang not in LANGUAGES or _read(site["path"]) is None:
         return None
@@ -799,6 +852,8 @@ def _level(site, candidate, peers):
         return _level_of_a_stand_in(site, candidate)
     found, more, how = _meaning(site)
     if any((candidate.path, place) in found for place in _alike(candidate.path, at)):
+        return _of_what_is_found(found, more, peers)
+    if any((candidate.path, place) in _named_by_entries(site) for place in _alike(candidate.path, at)):
         return _of_what_is_found(found, more, peers)
     if how == "short" and _holder_of(candidate.path, at) is not None:
         return 1
