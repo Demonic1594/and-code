@@ -23,7 +23,7 @@ class FilesSyntaxJavaMembersScriptTest : FilesJavaProject() {
             "    }",
             "}",
         )
-        assertEquals(listOf("4 exact: User.one", "7 exact: User.In.two"), callers("Base.size"))
+        assertEquals(listOf(ONE_AT_FOUR, "7 exact: User.In.two"), callers("Base.size"))
     }
 
     @Test
@@ -54,7 +54,7 @@ class FilesSyntaxJavaMembersScriptTest : FilesJavaProject() {
         write(BASE, DEMO, A_BASE, "}")
         write(USER, DEMO, "import static far.Low.run;", A_USER, "    void one() { run(); }", "}")
         write("src/demo/All.java", DEMO, "import static far.Low.*;", "class All {", "    void two() { run(); }", "}")
-        assertEquals(listOf("4 exact: User.one", "4 likely: All.two"), callers("Top.run"))
+        assertEquals(listOf(ONE_AT_FOUR, "4 likely: All.two"), callers("Top.run"))
     }
 
     @Test
@@ -79,7 +79,7 @@ class FilesSyntaxJavaMembersScriptTest : FilesJavaProject() {
     fun `a class may have a name of any letters, and an interface below another goes first`() {
         write("src/far/Élan.java", FAR, "public class Élan {", "    public void run() {}", "}")
         write(USER, DEMO, "import far.Élan;", A_USER, "    void one(Élan it) { it.run(); }", "}")
-        assertEquals(listOf("4 exact: User.one"), callers("Élan.run"))
+        assertEquals(listOf(ONE_AT_FOUR), callers("Élan.run"))
         assertEquals(listOf("4 exact: User.one (use)"), callers("Élan"))
         write("src/demo/One.java", DEMO, "interface One {", "    default void hi() {}", "}")
         write("src/demo/Two.java", DEMO, "interface Two extends One {", "    default void hi() {}", "}")
@@ -131,6 +131,7 @@ class FilesSyntaxJavaMembersScriptTest : FilesJavaProject() {
         const val A_USER = "class User extends Base {"
         const val A_BASE = "class Base {"
         const val FAR = "package far;"
+        const val ONE_AT_FOUR = "4 exact: User.one"
         const val PUT = "User.put"
     }
 }
