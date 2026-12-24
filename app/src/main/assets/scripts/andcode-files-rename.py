@@ -23,6 +23,7 @@ import copy
 import functools
 import json
 import keyword
+import math
 import os
 import re
 import time
@@ -115,6 +116,8 @@ _ABOVE = {
     **dict.fromkeys(("Int", "Long", "Short", "Byte", "Float", "Double"), {"Number", "Comparable"}),
     "StateFlow": {"SharedFlow", "Flow"}, "MutableStateFlow": {"StateFlow", "MutableSharedFlow", "SharedFlow", "Flow"}, "SharedFlow": {"Flow"}, "MutableSharedFlow": {"SharedFlow", "Flow"},
 }
+# A call of Kotlin, or the parameters of a function it declares, from the name on.
+_KOTLIN_CALL = re.compile(r"`?[\w$]+`?\s*(?:<[\w\s,.?<>*]*>\s*)?([({])")
 # Functions that Kotlin itself declares for its own types and that a project may declare again for another one: ``fun JsonArray?.orEmpty()``.
 _KOTLINS_OWN = frozenset(
     "addAll addSuppressed all also any append appendBytes appendElement appendRange appendText appendln apply asCollection asIterable asList asReversed "
@@ -528,16 +531,28 @@ def _runs_its_code_on(head):
 
 def _count_of_values(file, at):
     """How many values the call of Kotlin whose name begins at [at] gives, a block after its brackets among them; None for no call."""
-    called = re.compile(r"`?[\w$]+`?\s*(?:<[\w\s,.?<>*]*>\s*)?([({])").match(file.masked, at)
+    called = _KOTLIN_CALL.match(file.masked, at)
     if called is None:
         return None
-    opened = called.start(1)
-    closed = file.closed_at(opened)
     if called.group(1) == "{":
         return 1
+    opened = called.start(1)
+    closed = file.closed_at(opened)
     block = re.compile(r"[ \t]*\{").match(file.masked, closed + 1) is not None
     given = file.text[opened + 1 : closed].rstrip()
-    return bool(given) + _flat(file.masked[opened + 1 : closed]).count(",") - given.endswith(",") + block
+    return bool(given) + _flat(re.sub(r"(?<=\w)<[\w\s,.?*<>]*>(?=\()", "", file.masked[opened + 1 : closed])).count(",") - given.endswith(",") + block
+
+
+def _values_asked(file, at):
+    """(the fewest, the most) values that the function of Kotlin whose name is declared at [at] takes; None where no parameters are seen."""
+    called = _KOTLIN_CALL.match(file.masked, at)
+    if called is None or called.group(1) == "{":
+        return None
+    declared, before = _flat(file.masked[called.start(1) + 1 : file.closed_at(called.start(1))]).replace("->", "  "), None
+    while declared != before:
+        before, declared = declared, re.sub(r"<[^<>]*>", "", declared)  # ``Map<String, Int>``
+    asked = [each for each in declared.split(",") if each.strip()]
+    return sum("=" not in each and not re.match(r"\s*vararg\b", each) for each in asked), math.inf if re.search(r"\bvararg\b", declared) else len(asked)
 
 
 def _extended_by(heads):
@@ -3733,9 +3748,12 @@ class _Rename:
 
     def _file_of(self, node):
         """The file of the class [node], read once."""
-        if node.path not in self._read_whole:
-            self._read_whole[node.path] = _File(self.graph, node.path, self.family.bases.model_of(node.path), 0, (self.name, self.new))
-        return self._read_whole[node.path]
+        return self._file_at(node.path)
+
+    def _file_at(self, path):
+        if path not in self._read_whole:
+            self._read_whole[path] = _File(self.graph, path, self.family.bases.model_of(path), 0, (self.name, self.new))
+        return self._read_whole[path]
 
     def _own_field(self, node, name):
         """(what the class [node] itself says of its field [name], by the names its own file has; whether it declares that)."""
@@ -4330,12 +4348,13 @@ class _Rename:
         if not any(not node.scope or (node.path, node.scope) in outer for node in self.rivals):
             return False
         given = _count_of_values(file, site["offset"] if "offset" in site else file.offset(site["line"], site["at"]))
-        return given is not None and all(self._count_of_parameters(node) != given for node in self.family.nodes)
+        return given is not None and not any(self._has_room_for(given, *place) for place in self.family.rows)
 
-    def _count_of_parameters(self, node):
-        """How many parameters the function [node] of Kotlin has; None where that is not seen."""
-        file = self._file_of(node)
-        return _count_of_values(file, file.offset(node.line, max(0, self._declared_at(file, node.line))))
+    def _has_room_for(self, given, path, number):
+        """Whether the function of Kotlin that line [number] of [path] declares takes as many values as are [given]; True where that is not seen."""
+        file = self._file_at(path)
+        asked = _values_asked(file, file.offset(number, max(0, self._declared_at(file, number)))) if file.lang == "kotlin" and number <= len(file.lines) else None
+        return asked is None or asked[0] <= given <= asked[1]
 
     def _in_one_without_it(self, file, site, around):
         """The verdict on such a use in the class [around] of the [file], which has none of the family's."""
@@ -4622,17 +4641,16 @@ class _Rename:
 
     def _is_further_on(self, file, site, ours):
         """Whether something besides the nearest has the name where the use [site] stands: what is renamed where that is not [ours], another where it is."""
-        if self.rivals if ours else not self.target.scope:
+        if any(not node.scope for node in self.rivals) if ours else not self.target.scope:
             return True
         found = self.graph._on_chain_time(lambda: list(self.graph._claims(file.path, file.reading, site["use"][1], self.name)))  # skipcq: PYL-W0212
         return any(claims is None or self._are_ours(claims) != ours for claims in found[1:])
 
-    @staticmethod
-    def _takes_what_is_given(file, site, claims):
-        """Whether one of the functions of Kotlin that the [claims] are of has as many parameters as the call [site] gives values; True for no call."""
+    def _takes_what_is_given(self, file, site, claims):
+        """Whether one of the functions of Kotlin that the [claims] are of takes as many values as the call [site] gives; True for no call."""
         given = _count_of_values(file, file.offset(site["line"], site["at"]))
         kinds = {held[2] for _, _, held in claims}
-        return given is None or not kinds <= {"function", "method"} or any(given == len([each for each in held[4].split(",") if each]) for _, _, held in claims)
+        return given is None or not kinds <= {"function", "method"} or any(self._has_room_for(given, path, held[1]) for path, _, held in claims)
 
     def _class_around(self, file, caller):
         """The innermost class around the definition [caller], as a node; None where there is none."""

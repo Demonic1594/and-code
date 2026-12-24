@@ -4438,3 +4438,62 @@ fun make() = object : LruCache<String, Int>(3) {
 !!!! refuses
 overrides a method that no class of the project declares
 
+
+#### Kotlin: a call that leaves out what has a default, or gives a block for it
+$ {"file": "app/T.kt", "symbol": "T.call", "line": 4}
+---- app/T.kt
+package app
+
+class T {
+    fun call(op: String, n: Map<String, Int> = emptyMap(), f: (Int, Int) -> Unit = { _, _ -> }) = op
+
+    fun one() = call("a")
+
+    fun two() = call("a", mapOf<String, Int>("b" to 1, "c" to 2))
+
+    fun three() = call("a") { a, b -> }
+}
+
+fun call(a: Int) = a
+++++ app/T.kt
+package app
+
+class T {
+    fun zzNew(op: String, n: Map<String, Int> = emptyMap(), f: (Int, Int) -> Unit = { _, _ -> }) = op
+
+    fun one() = zzNew("a")
+
+    fun two() = zzNew("a", mapOf<String, Int>("b" to 1, "c" to 2))
+
+    fun three() = zzNew("a") { a, b -> }
+}
+
+fun call(a: Int) = a
+
+#### Kotlin: a call that gives any number of values
+$ {"file": "app/T.kt", "symbol": "T.call", "line": 4}
+---- app/T.kt
+package app
+
+class T {
+    fun call(vararg op: String) = op
+
+    fun one() = call("a", "b", "c")
+
+    fun two() = call()
+}
+
+fun call(a: Int) = a
+++++ app/T.kt
+package app
+
+class T {
+    fun zzNew(vararg op: String) = op
+
+    fun one() = zzNew("a", "b", "c")
+
+    fun two() = zzNew()
+}
+
+fun call(a: Int) = a
+
