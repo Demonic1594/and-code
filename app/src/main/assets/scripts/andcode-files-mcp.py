@@ -225,6 +225,7 @@ def _which(*names):
 # Before any git command. Git takes a plain folder that has HEAD, objects and refs in it for a repository and follows
 # the settings beside them, which can name a program to run (core.fsmonitor): a clone can bring such a folder, so
 # only what a .git leads to counts. That program is not asked in a .git's own settings either.
+# An older git than 2.38 passes over the first setting; the guests have a newer one.
 GIT_SAFE = ("-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=false")
 
 

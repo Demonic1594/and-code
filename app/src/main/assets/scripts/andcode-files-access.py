@@ -240,6 +240,9 @@ def _names_as_work_tree(common, top):
 def _lines(path):
     """The lines of one of git's own small files, without blank ones; none where it cannot be read."""
     try:
+        # Far past what git writes there; a larger one is none of its files.
+        if os.path.getsize(path) > 1_000_000:
+            return []
         text = Path(path).read_text(encoding="utf-8", errors="surrogateescape")
     except OSError:
         return []

@@ -325,16 +325,17 @@ class FilesAccessScriptTest {
     fun `a folder's answer opens no more of its repository`() {
         val sub = File(other, "sub").apply { mkdirs() }
         File(sub, "part.py").writeText("def part():\n    return 1\n")
-        File(other, "package.json").writeText("""{"scripts": {"test": HIDDEN_COMMAND}}""")
+        File(other, PACKAGE).writeText("""{"scripts": {"test": "run"}}""")
         git("init", "-q", directory = other)
 
         val profile = serve(listOf(call(PROFILE, "path" to sub.path))).single()
 
-        assertFalse(profile, HIDDEN_COMMAND in profile || "package.json" in profile)
+        assertTrue(profile, "part" in profile || sub.path in profile)
+        assertFalse(profile, PACKAGE in profile)
         git("init", "-q")
         git(CONFIG, "core.worktree", other.path)
         val misled = serve(listOf(call(PROFILE))).single()
-        assertFalse(misled, HIDDEN_COMMAND in misled)
+        assertFalse(misled, PACKAGE in misled || other.path in misled)
     }
 
     @Test
@@ -446,7 +447,6 @@ class FilesAccessScriptTest {
         const val COMMIT = "commit"
         const val CONFIG = "config"
         const val DOT_GIT = ".git"
-        const val HIDDEN_COMMAND = "run-hidden-tests"
         const val HISTORY = "files_git_history"
         const val IMPACT = "files_impact"
         const val INSIDE_LINE = "def inside"
@@ -462,6 +462,7 @@ class FilesAccessScriptTest {
         const val GIT_DIFF = "files_git_diff"
         const val INSIDE = "inside"
         const val LINKED = "linked"
+        const val PACKAGE = "package.json"
         const val PATTERN = "pattern"
         const val READ_SYMBOL = "files_read_symbol"
         const val READ_SLICES = "files_read_slices"
