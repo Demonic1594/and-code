@@ -2,10 +2,11 @@
 
 The chat's project and ``/workspace`` are free, as they always were: the folder the server runs in, the
 work tree around it, the repository's other work trees, and what a link inside those leads to (one
-elsewhere in ``/workspace`` that leads out of it is asked about as the path it names). Any other path is the user's to decide, by the rules under Settings, Privacy, Native tool access: the app is asked over a file
-bridge (see andcode_bridge.py), and answers that the read may go on, that a rule or the user refuses it,
-or that the user is being asked now and the agent should call again once they answered. The rules stay in
-the app: an answer says nothing of them but what it means for these paths.
+elsewhere in ``/workspace`` that leads out of it is asked about as the path it names). Any other path is
+the user's to decide, by the rules under Settings, Privacy, Native tool access. The app is asked over a
+file bridge (see andcode_bridge.py), and answers that the read may go on, that a rule or the user refuses
+it, or that the user is being asked now and the agent should call again once they answered. The rules stay
+in the app: an answer says nothing of them but what it means for these paths.
 
 Paths are compared by what they really name, so neither ``..`` nor a link gets round a rule. What the
 server finds by itself is never asked about: a link that a listing meets, or a definition that a language
@@ -196,6 +197,40 @@ def _linked_trees(common):
         if _git_dir(tree) == os.path.realpath(kept):
             trees.append(os.path.realpath(tree))
     return trees
+
+
+def outside_repository(start, top, git_dir, common):
+    """What of the repository that git finds from [start] lies where the call may not read, or None: its [common] folder,
+    or the objects it takes from elsewhere. [top] and [git_dir] are its work tree and git folder. A line in .git can name
+    any repository, and git then shows what is committed there, so it has to be free itself, to be the plain .git of the
+    folder that is asked about, or to name this work tree in turn."""
+    top, git_dir, common, start = (os.path.realpath(path) for path in (top, git_dir, common, start))
+    plain = common == git_dir == os.path.join(top, ".git") and inside(start, top)
+    if not (plain or readable(common) or top in _linked_trees(common) or _names_as_work_tree(git_dir, top)):
+        return common
+    objects = os.path.join(common, "objects")
+    lent = [os.path.join(objects, line) for line in _lines(os.path.join(objects, "info", "alternates"))]
+    for path in map(os.path.realpath, [objects, *lent]):
+        if not inside(path, common) and not readable(path):
+            return path
+    return None
+
+
+def _names_as_work_tree(git_dir, top):
+    """Whether the settings in [git_dir] give [top] as its work tree, as a submodule's do."""
+    values = [line.partition("=") for line in _lines(os.path.join(git_dir, "config"))]
+    return any(
+        key.strip().lower() == "worktree" and os.path.realpath(os.path.join(git_dir, value.strip().strip(chr(34)))) == top
+        for key, _, value in values
+    )
+
+
+def _lines(path):
+    try:
+        with open(path, encoding="utf-8", errors="surrogateescape") as handle:
+            return [line.strip() for line in handle.read(200_000).splitlines() if line.strip()]
+    except OSError:
+        return []
 
 
 def _git_dir(folder):

@@ -142,9 +142,12 @@ def _git(top, args, timeout=GIT_TIMEOUT_S, stdin=None, check=True):
 def _repo(args):
     """(work tree top, pathspec for args['path'] relative to it or None, the resolved path)."""
     target = S._resolve(args.get("path"))
-    top = S._git_root(target)
-    if top is None:
+    place = S._git_place(target)  # skipcq: PYL-W0212
+    if place is None:
         raise S.ToolError(f"{S._show(target)} is not inside a git repository")
+    top, elsewhere = place
+    if elsewhere is not None:
+        S.ACCESS.require(elsewhere, elsewhere)
     rel = os.path.relpath(target, top)
     return top, (None if rel == "." else rel), target
 
@@ -181,7 +184,7 @@ def _find_repo(handler):
     """
 
     def call(args):
-        if args.get("path") or S._git_root(Path.cwd()) is not None:
+        if args.get("path") or S._git_place(Path.cwd()) is not None:  # skipcq: PYL-W0212
             return handler(args)
         repos = _repos_below(Path.cwd())
         if not repos:

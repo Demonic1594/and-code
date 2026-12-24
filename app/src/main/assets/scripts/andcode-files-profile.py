@@ -201,7 +201,8 @@ def _repo_of(args):
     answer for a folder is none for what lies above it, and git's own settings can name any folder as the top."""
     target = _g["_resolve"](args.get("path"))
     repo = Repo(target)
-    return repo if _g["ACCESS"].readable(repo.top) else Repo(target, alone=True)
+    whole = _g["_git_root"](target) is not None and _g["ACCESS"].readable(repo.top)
+    return repo if whole else Repo(target, alone=True)
 
 
 # ----------------------------------------------------------------------------- detection

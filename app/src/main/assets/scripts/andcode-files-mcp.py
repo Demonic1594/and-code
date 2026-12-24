@@ -441,12 +441,23 @@ def _read_text(path):
     return text.replace("\r\n", "\n").replace("\r", "\n") if "\r" in text else text
 
 
-def _git_root(path):
+def _git_place(path):
+    """(the top of the git work tree around [path], what of its repository lies where the call may not read, or None);
+    None outside git."""
     start = path if path.is_dir() else path.parent
-    result = _run(["git", "-C", str(start), "rev-parse", "--show-toplevel"], timeout=15)
-    if result is None or result[0] != 0:
+    result = _run(["git", "-C", str(start), "rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir"], timeout=15)
+    lines = result[1].splitlines() if result is not None and result[0] == 0 else []
+    if len(lines) != 3:
         return None
-    return Path(result[1].strip())
+    top, git_dir, common = lines
+    return Path(top), ACCESS.outside_repository(str(start), top, git_dir, os.path.join(start, common))
+
+
+def _git_root(path):
+    """The top of the git work tree around [path]. None outside git, and where its .git leads to a repository that the
+    call may not read: what git says of one would show its files."""
+    place = _git_place(path)
+    return place[0] if place is not None and place[1] is None else None
 
 
 # Hidden folders that hold what a project is written in rather than what a tool made: outside git, where no
@@ -541,7 +552,18 @@ def list_files(root):
 
 def _shown(files):
     """[files], as a walk or git listed them, without AndCode's own and the links that lead where the call may not read."""
-    return [path for path in files if not (ACCESS.own(path) or os.fspath(path) not in _PLAIN and ACCESS.withheld(path))]
+    shown = []
+    for path in files:
+        name = os.fspath(path)
+        if ACCESS.own(name):
+            continue
+        if name not in _PLAIN:
+            if not os.path.islink(name):
+                _PLAIN.add(name)  # its reader need not ask again
+            elif ACCESS.withheld(name):
+                continue
+        shown.append(path)
+    return shown
 
 
 def _matches(path, base, globs):

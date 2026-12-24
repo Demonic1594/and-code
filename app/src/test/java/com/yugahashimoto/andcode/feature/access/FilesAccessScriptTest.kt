@@ -70,8 +70,8 @@ class FilesAccessScriptTest {
                 call("files_outline", "path" to file),
                 call(SEARCH, PATTERN to SECRET, "path" to "../other"),
                 call("files_find", PATTERN to "*.py", "path" to other.path),
-                call("files_find_symbol", "name" to SECRET, "path" to other.path),
-                call("files_find_symbol", "name" to SECRET, "at" to "$file:1:5"),
+                call(FIND_SYMBOL, "name" to SECRET, "path" to other.path),
+                call(FIND_SYMBOL, "name" to SECRET, "at" to "$file:1:5"),
                 call("files_find_references", "name" to SECRET, "file" to file),
                 call("files_check", "paths" to JSONArray(listOf(file))),
                 call("files_lint", "path" to other.path),
@@ -80,9 +80,9 @@ class FilesAccessScriptTest {
                 call("files_callees", SYMBOL to SECRET, "file" to file),
                 call("files_call_path", "from" to SECRET, "to" to "more", "from_file" to file),
                 call("files_find_implementations", SYMBOL to SECRET, "path" to other.path),
-                call("files_read_symbol", "name" to SECRET, "file" to file),
+                call(READ_SYMBOL, "name" to SECRET, "file" to file),
                 call(READ_SLICES, SLICES to JSONArray(listOf("$file:1-2"))),
-                call("files_git_diff", "path" to other.path),
+                call(GIT_DIFF, "path" to other.path),
                 call("files_git_history", "path" to other.path),
                 call("files_git_blame", "path" to file),
                 call("files_repo_profile", "path" to other.path),
@@ -156,7 +156,7 @@ class FilesAccessScriptTest {
                     call(READ_SLICES, SLICES to JSONArray(listOf("linked/../secret.py"))),
                     call(SEARCH, PATTERN to SECRET, "path" to other.path),
                     // The file is looked for below `path`, which the first look at the arguments cannot rule out.
-                    call("files_read_symbol", "name" to SECRET, "path" to LINKED, "file" to "../secret.py"),
+                    call(READ_SYMBOL, "name" to SECRET, "path" to LINKED, "file" to "../secret.py"),
                 ),
             )
 
@@ -177,6 +177,63 @@ class FilesAccessScriptTest {
     }
 
     @Test
+    fun `the git tools show nothing of a repository that a git file, link or setting only points at`() {
+        answer = AccessCheck.Pending(WAIT)
+        git("init", "-q", directory = other)
+        git("add", ".", directory = other)
+        git("commit", "-qm", "their first", directory = other)
+        val dotGit = File(project, ".git")
+        val calls =
+            listOf(
+                call(GIT_DIFF, "commit" to "HEAD"),
+                call(GIT_DIFF),
+                call("files_git_history"),
+                call("files_git_blame", "path" to APP),
+                call("files_impact"),
+                call("files_check", "changed" to true),
+                call("files_repo_profile"),
+            )
+        val forged =
+            listOf(
+                { dotGit.writeText("gitdir: ${other.path}/.git\n") },
+                { Files.createSymbolicLink(dotGit.toPath(), File(other, ".git").toPath()) },
+                {
+                    git("init", "-q")
+                    File(dotGit, "commondir").writeText("${other.path}/.git\n")
+                },
+                {
+                    git("init", "-q")
+                    File(dotGit, "objects/info/alternates").writeText("${other.path}/.git/objects\n")
+                },
+            )
+
+        forged.forEach { forge ->
+            forge()
+            val replies = serve(calls)
+            replies.take(4).forEach { assertEquals(WAIT, it) }
+            replies.forEach { assertFalse(it, SECRET_LINE in it || "their first" in it || "secret.py" in it) }
+            if (Files.isSymbolicLink(dotGit.toPath())) dotGit.delete() else dotGit.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a submodule and a work tree of a bare repository are read by git without asking`() {
+        git("init", "-q", directory = other)
+        git("add", ".", directory = other)
+        git("commit", "-qm", "their first", directory = other)
+        git("init", "-q")
+        git("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", other.path, "module")
+        git("clone", "-q", "--bare", other.path, "$root/bare.git")
+        git("worktree", "add", "-q", "$root/tree", directory = File(root, "bare.git"))
+
+        listOf(File(project, "module"), File(root, "tree")).forEach { place ->
+            val reply = serve(listOf(call("files_git_history")), directory = place).single()
+            assertTrue(reply, "their first" in reply)
+        }
+        assertTrue(asked.toString(), asked.isEmpty())
+    }
+
+    @Test
     fun `a link in an allowed folder does not lead out of it`() {
         val allowed = File(root, "allowed").apply { mkdirs() }
         File(allowed, "own.py").writeText("def mine():\n    return 1\n")
@@ -187,8 +244,8 @@ class FilesAccessScriptTest {
                 listOf(
                     call("files_project_map", "path" to allowed.path),
                     call("files_check", "path" to allowed.path),
-                    call("files_find_symbol", "name" to SECRET, "path" to allowed.path),
-                    call("files_read_symbol", "name" to SECRET, "path" to allowed.path),
+                    call(FIND_SYMBOL, "name" to SECRET, "path" to allowed.path),
+                    call(READ_SYMBOL, "name" to SECRET, "path" to allowed.path),
                 ),
             )
 
@@ -207,11 +264,11 @@ class FilesAccessScriptTest {
             listOf(
                 call(SEARCH, PATTERN to SECRET, "hidden" to true),
                 call(SEARCH, PATTERN to SECRET, "glob" to JSONArray(listOf(".and-code/**"))),
-                call("files_find", PATTERN to "secret*", "hidden" to true),
-                call("files_find_symbol", "name" to SECRET),
+                call("files_find", "name" to "secret*", "hidden" to true),
+                call(FIND_SYMBOL, "name" to SECRET),
                 call("files_find_references", "name" to SECRET),
-                call("files_read_symbol", "name" to SECRET),
-                call("files_git_diff"),
+                call(READ_SYMBOL, "name" to SECRET),
+                call(GIT_DIFF),
                 call("files_check", "changed" to true),
                 call(READ_SLICES, SLICES to JSONArray(listOf(LINKED))),
                 call(READ_SLICES, SLICES to JSONArray(listOf(".and-code/bridge/secret.py"))),
@@ -346,9 +403,12 @@ class FilesAccessScriptTest {
 
     private companion object {
         const val APP = "app.py"
+        const val FIND_SYMBOL = "files_find_symbol"
+        const val GIT_DIFF = "files_git_diff"
         const val INSIDE = "inside"
         const val LINKED = "linked"
         const val PATTERN = "pattern"
+        const val READ_SYMBOL = "files_read_symbol"
         const val READ_SLICES = "files_read_slices"
         const val SEARCH = "files_search"
         const val SECRET = "secret"
