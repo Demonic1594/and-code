@@ -3883,7 +3883,8 @@ class _Rename:
             return None
         found = self.graph._java_found(site, not self.family.static)  # skipcq: PYL-W0212
         if not found:
-            return None
+            brought = self.graph._on_chain_time(self.graph._java_brought, site)  # skipcq: PYL-W0212
+            return (OTHER, "") if brought and not any((path, held[1]) in self.family.rows for path, _, held in brought) else None
         mine = sum((path, held[1]) in self.family.rows for path, _, held in found)
         if mine in (0, len(found)):
             return (EXACT, "") if mine else (OTHER, "")

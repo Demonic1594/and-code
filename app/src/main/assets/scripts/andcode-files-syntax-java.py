@@ -537,6 +537,11 @@ def _branches(outer, taken, passed, denied):
     return rows if leaves is False else [*rows, (outer.end_byte, _block_end(outer), leaves is True)]
 
 
+# The statements behind which it goes on, whatever is in them.
+_GO_ON = {"expression_statement", "local_variable_declaration", "enhanced_for_statement", "for_statement", "class_declaration", "record_declaration",
+          "interface_declaration", "enum_declaration", "assert_statement", ";"}
+
+
 def _leaves(node):
     """Whether nothing goes on behind the statement [node], as one that returns; None where that is not looked into."""
     if node.type in ("return_statement", "throw_statement", "break_statement", "continue_statement", "yield_statement"):
@@ -548,7 +553,9 @@ def _leaves(node):
         other = node.child_by_field_name("alternative")
         either = [_leaves(node.child_by_field_name("consequence")), _leaves(other) if other is not None else False]
         return False if False in either else None if None in either else True
-    return False if node.type in ("expression_statement", "local_variable_declaration", ";") else None
+    if node.type == "for_statement" and node.child_by_field_name("condition") is None:
+        return None
+    return False if node.type in _GO_ON else None
 
 
 def _block_end(node):
@@ -616,9 +623,10 @@ def reading(source, declared, captured, broken):
 
 
 def _bound(source, node, hidden):
-    """[the row] of "bound" for the type parameter that [node] names, of which _own_name says [hidden], where it extends a type."""
+    """[the row] of "bound" for the type parameter that [node] names, of which _own_name says [hidden], where it extends one type; of
+    several, any may be what has a member."""
     held = [each for child in node.parent.named_children if child.type == "type_bound" for each in child.named_children if each.type in _NAMED_TYPES]
-    return [f"{hidden[0]}\t{_written_type(source, held[0])}\t{hidden[1]}\t{hidden[2]}"] if held else []
+    return [f"{hidden[0]}\t{_written_type(source, held[0])}\t{hidden[1]}\t{hidden[2]}"] if len(held) == 1 else []
 
 
 def _constant(source, node):

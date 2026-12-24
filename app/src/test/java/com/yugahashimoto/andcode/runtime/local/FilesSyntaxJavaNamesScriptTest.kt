@@ -35,7 +35,8 @@ class FilesSyntaxJavaNamesScriptTest : FilesJavaProject() {
         write("src/demo/Sheet.java", DEMO, "class Sheet extends Table {", "    Cell make() { return new Cell(); }", "}")
         write("src/far/Far.java", FAR, "import demo.Table.*;", "class Far {", "    Object two() { return new Cell(); }", "}")
         write("src/demo/Lone.java", DEMO, "class Lone {", "    static class Cell {}", "    Cell three() { return new Cell(); }", "}")
-        assertEquals(listOf("3 exact: Sheet.make (use)", "4 exact: Far.two"), callers("Table.Cell"))
+        write("src/demo/Near.java", DEMO, "class Near {", "    Object four(Sheet.Cell it) { return it; }", "}")
+        assertEquals(listOf("3 exact: Near.four (use)", "3 exact: Sheet.make (use)", "4 exact: Far.two"), callers("Table.Cell"))
         assertEquals(listOf("4 exact: Lone.three (use)"), callers("Lone.Cell"))
         rename("Table.Cell", "Box")
         assertTrue(read("src/demo/Sheet.java").contains("Box make() { return new Box(); }"))
@@ -106,6 +107,16 @@ class FilesSyntaxJavaNamesScriptTest : FilesJavaProject() {
         assertEquals(listOf("5 exact: User.one", "9 likely: Held.three"), callers("Tools.size").sorted())
         assertEquals(listOf("6 likely: User.two"), callers("Others.none"))
         assertEquals(emptyList<String>(), callers("Others.size") + callers("Tools.none"))
+    }
+
+    @Test
+    fun `a rename leaves alone what a static import brings in from another class`() {
+        write("src/far/Tools.java", FAR, "public class Tools { public static int twice(int it) { return it; } }")
+        write("src/demo/Hook.java", DEMO, "interface Hook { default void twice() {} }")
+        write("src/demo/Child.java", DEMO, "class Child extends User implements Hook {}")
+        write(USER, DEMO, "import static far.Tools.twice;", A_USER, "    int one() { return twice(1); }", "}")
+        rename("Hook.twice", "again")
+        assertTrue(read(USER).contains("return twice(1);"))
     }
 
     @Test

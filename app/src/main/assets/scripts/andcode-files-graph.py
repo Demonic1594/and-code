@@ -3142,7 +3142,7 @@ def _another_symbol(site, candidate):
     if shadowed is not None:
         return shadowed
     name, _, kind, steps, _ = site["use"]
-    if not _qualified_into(steps, name, candidate, site["model"]):
+    if not _qualified_into(steps, name, candidate, site["model"]) and not _is_that_class(site, candidate):
         return 0
     if kind == "t":
         return None if candidate.is_class else 0
@@ -3246,20 +3246,23 @@ def _by_static_import(site, candidate, mine, alone):
     return 0 if (alone or named) and None not in found else None
 
 
-def _of_the_imports(site, name, called):
+def _statics_of(site, typed, name, called):
+    """Those of what _java_own gives of the type [typed] that are static; None for no type of Java, or where that cannot be told."""
+    rows = _java_own(site, typed, name, called) if typed is not None and _language(typed.path) == "java" else None
+    return [row for row in rows if "static" in row[2][9].split(",")] if rows is not None else None
+
+
+def _of_the_imports(site, name, called, by_given=True):
     """(whether the file of the use [site] imports the [name], of a method where it is [called] and else of a field, from a class;
     [what _java_own gives of it, ...] for each class that it imports it from, or else for each that it imports all of; [] for
-    one that is none of the project's)."""
+    one that is none of the project's). With [by_given], of a method called by the name only what takes what the use gives."""
     model = site["model"]
     named = [fq.rpartition(".")[0] for fq in _imported_as(model, name)]
     found = []
     for owner in named or [fq for fq, _, wildcard in model.get("imp", []) if wildcard]:
         typed = _type_called(owner)
-        rows = None if typed is None or typed.path is not None and _language(typed.path) != "java" else []
-        if rows is not None and typed.path is not None:
-            rows = _java_own(site, typed, name, called)
-            rows = [row for row in rows if "static" in row[2][9].split(",")] if rows is not None else None
-        found.append(_that_take(site, rows, rows) if name == site["use"][0] else rows)
+        rows = _statics_of(site, typed, name, called) if typed is None or typed.path is not None else []
+        found.append(_that_take(site, rows, rows) if by_given and name == site["use"][0] else rows)
     return bool(named), found
 
 
@@ -3360,6 +3363,14 @@ def _java_members(site, by_given=True):
 def _java_found(site, by_given):
     """The members that _java_members gives for the use [site], within the call's time for that; None once that is spent."""
     return _on_chain_time(lambda: _java_members(site, by_given)[0])
+
+
+def _java_brought(site):
+    """The members that the static imports of its file give the use [site] of a name alone; [] where something around may have the name."""
+    if site["use"][3] or _java_members(site)[0] != []:
+        return []
+    found = _of_the_imports(site, site["use"][0], _calls(site), by_given=False)[1]
+    return [] if None in found else [row for rows in found for row in rows]
 
 
 def _java_receivers(site, steps):
@@ -3486,6 +3497,11 @@ def _super_types(site, label):
         return named, None, True
     around = _types_out(site)[:1]
     return [each for one in around for each in _stood_on(one) if each is None or _name_of(each) == label], None, False
+
+
+def _is_that_class(site, candidate):
+    """Whether the names at the use [site] of Java mean the class [candidate], as where one of them only inherits the next."""
+    return site["model"]["lang"] == "java" and candidate.is_class and _on_chain_time(_java_class_level, site, candidate) == 3
 
 
 def _java_class_level(site, candidate):
