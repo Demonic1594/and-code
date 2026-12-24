@@ -93,6 +93,10 @@ class FilesSyntaxJavaMembersScriptTest : FilesJavaProject() {
         write(USER, DEMO, "import static far.Low.run;", A_USER, "    void one() { run(); }", "}")
         write("src/demo/All.java", DEMO, "import static far.Low.*;", "class All {", "    void two() { run(); }", "}")
         assertEquals(listOf(ONE_AT_FOUR, "4 likely: All.two"), callers("Top.run"))
+        write("src/far/Kit.java", FAR, "public class Kit {", "    public static Top top() { return null; }", "    public void go() {}", "}")
+        write("src/far/Top.java", FAR, "public class Top {", "    public static void run() {}", "    public void walk() {}", "}")
+        write("src/demo/Chain.java", DEMO, "import static far.Kit.*;", "class Chain {", "    void three() { top().walk(); }", "}")
+        assertEquals(listOf("4 exact: Chain.three"), callers("Top.walk"))
     }
 
     @Test
@@ -139,6 +143,12 @@ class FilesSyntaxJavaMembersScriptTest : FilesJavaProject() {
             "}",
         )
         assertEquals(listOf(TWO_AT_FIVE), callers("Many.Entry.hashCode"))
+        // What stands on the project's own is no more one of Java's, and what stands on Java's may be.
+        write("src/demo/Mine.java", DEMO, "class Mine implements Many.Entry {", "    public int hashCode() { return 1; }", "}")
+        val body = "    public int hashCode() { return 1; }"
+        write("src/demo/Its.java", DEMO, "import java.util.Map;", "abstract class Its implements Map.Entry<String, String> {", body, "}")
+        assertEquals(listOf("5 likely: User.two"), callers("Mine.hashCode"))
+        assertEquals(listOf("4 likely: User.one"), callers("Its.hashCode"))
     }
 
     @Test

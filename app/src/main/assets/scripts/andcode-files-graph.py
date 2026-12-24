@@ -3238,26 +3238,27 @@ def _by_static_import(site, candidate, mine, alone):
     class by that name, or of all that one has: 0 where none of them has [candidate], which is [mine] in its file. None there,
     and never 3, where it is not said that the imports are [alone]: a class of a library that one around stands on may have
     the name first."""
-    named, found = _of_the_imports(site)
+    named, found = _of_the_imports(site, site["use"][0], _calls(site))
     starts = [start for start, _ in mine]
     if any(row[0] == candidate.path and row[1] in starts for rows in found for row in rows or ()):
         return 3 if alone and named else 2
     return 0 if (alone or named) and None not in found else None
 
 
-def _of_the_imports(site):
-    """(whether the file of the use [site] imports its name from a class, [what _java_own gives of the name, ...] for each class
-    that it imports it from, or else for each that it imports all of; [] for one that is none of the project's)."""
-    model, name = site["model"], site["use"][0]
+def _of_the_imports(site, name, called):
+    """(whether the file of the use [site] imports the [name], of a method where it is [called] and else of a field, from a class;
+    [what _java_own gives of it, ...] for each class that it imports it from, or else for each that it imports all of; [] for
+    one that is none of the project's)."""
+    model = site["model"]
     named = [fq.rpartition(".")[0] for fq in _imported_as(model, name)]
     found = []
     for owner in named or [fq for fq, _, wildcard in model.get("imp", []) if wildcard]:
         typed = _type_called(owner)
         rows = None if typed is None or typed.path is not None and _language(typed.path) != "java" else []
         if rows is not None and typed.path is not None:
-            rows = _java_own(site, typed, name, _calls(site))
+            rows = _java_own(site, typed, name, called)
             rows = [row for row in rows if "static" in row[2][9].split(",")] if rows is not None else None
-        found.append(_that_take(site, rows, rows))
+        found.append(_that_take(site, rows, rows) if name == site["use"][0] else rows)
     return bool(named), found
 
 
@@ -3415,7 +3416,15 @@ def _java_first(site, steps):
     if local is not None:
         written = site["reading"]["full"].get(("loc", local[2], name), local[1])
         return (_named_type(written, path, offset) if written else None), 1
-    return (None, 2) if called else _java_type_first(site, steps)
+    return _java_far_first(site, steps, name, called)
+
+
+def _java_far_first(site, steps, name, called):
+    """As _java_first, for what nothing around has: a member that a static import brings in, or a type."""
+    brought = [row for rows in _of_the_imports(site, name, called)[1] for row in rows or ()]
+    if called or brought:
+        return _given_type(brought, called) if brought else None, 1 + called
+    return _java_type_first(site, steps)
 
 
 def _java_first_in(site, each, name, called):
@@ -3609,13 +3618,31 @@ def _java_name_level(site, candidate, unique, evidence, peers):
         declared = _named_class(site["use"][3][0])
     if declared is None:
         return 0 if site["use"][3][0] in (("name", "java"), ("name", "javax")) else None
-    if _another_of_the_name(site, declared, candidate):
+    if _another_of_the_name(site, declared, candidate) or _on_chain_time(_is_none_below, site, declared, candidate):
         return 0
     level = _typed_level(declared, candidate, unique, site)
     if level != 1:
         return 0 if level == 2 and _out_of_static_reach(declared, candidate, peers) else level
-    ruled_out = known or any(declared in _owners(peer) for peer in peers if peer.member) or _of_the_library(site, declared)
-    return 0 if ruled_out else level
+    return 0 if known or _has_it_itself(declared, peers) or _of_the_library(site, declared) else level
+
+
+def _has_it_itself(declared, peers):
+    """Whether a class called [declared] declares one of the members [peers]."""
+    return any(declared in _owners(peer) for peer in peers if peer.member)
+
+
+def _is_none_below(site, declared, candidate):
+    """Whether the use [site] is on a value of a type that the file writes with more than its last name [declared], and the class of
+    [candidate] stands on none that may be that one: only on another one that ends alike."""
+    typed = _java_chain(site, site["use"][3]) if _written_longer(site["reading"], declared) else None
+    reading, mine = _read_of(candidate)
+    if typed is None or typed.path is None and not _is_of_a_library(typed) or not mine or _nesting(reading)[mine[0][0]] is None:
+        return False
+    owner = _Typed("", candidate.path, _nesting(reading)[mine[0][0]])
+    lineage = _lineage(owner)
+    if typed.path is not None and _stands_on(typed, owner) is not False:
+        return False
+    return not any(each is None or each.same(typed) or each.path is None and typed.path is None and _alike(each.name, typed.name) for each in lineage)
 
 
 def _hides_a_local(site):
