@@ -413,8 +413,11 @@ class Bases:
             return False
         if len(words) > 1 or not _JS_GLOBALS.match(words[0]):
             return True
+        if re.search(rf"/\*\s*globals?\s[^*]*(?<![\w$]){re.escape(words[0])}(?![\w$])", self.files._read_text(path) or ""):  # skipcq: PYL-W0212
+            return True
         for each in self.classes(words[0], "js"):
-            if _JS_MODULE.search(self._text(each.path)) is None:
+            text = self._text(each.path)
+            if _JS_MODULE.search(text) is None or re.search(r"\btypeof\s+(?:module|exports|define)\b", text) and not re.search(r"^\s*(?:import|export)\b", text, re.MULTILINE):
                 return True
         gives = re.compile(rf"\b(?:window|globalThis|global|self)\s*(?:\.\s*|\[\s*['\"]){re.escape(words[0])}\b[\s'\"\]]*=(?!=)|^\s*(?:declare\s+)?(?:var|interface)\s+{re.escape(words[0])}\b")
         return any(gives.search(text) for lines in self.lines_with(words[0]).values() for text in lines.values())
@@ -451,13 +454,17 @@ class Bases:
         name = names[-1] if names else module.rpartition(".")[2]
         if not first:
             return False
-        if first not in self.graph.PYTHONS_OWN and first.lower() not in self._taken():
+        if first in self.graph.PYTHONS_OWN:
+            known = self.graph._is_pythons_own((first, *inner), name)  # skipcq: PYL-W0212
+        else:
+            known = any(f"{module.lower()}.".startswith(f"{each}.") for each in self._taken())
+        if not known:
             return not self._may_be_ours(name, "python")
         parts = {part for each in self.classes(name, "python") for part in (*os.path.dirname(each.path).split(os.sep), os.path.splitext(os.path.basename(each.path))[0])}
-        return parts.isdisjoint({first, *inner[1:]})
+        return {word for part in parts for word in (part, *re.split(r"[-_.]", part))}.isdisjoint({first, *inner})
 
     def _taken(self):
-        """The first words of the modules that the project says it takes from others, in lower case."""
+        """The modules that the project says it takes from others, in lower case."""
         if self._takes is None:
             listed = self.files._git_files(self.root)  # skipcq: PYL-W0212
             names = listed if listed is not None else [self.files._rel(str(path), self.root) for path in self.files.list_files(self.root)]  # skipcq: PYL-W0212
@@ -491,12 +498,17 @@ class Bases:
         files = self._js_files(spec, path)
         if not files:
             packages, name = self.graph._js_packages(self.root), names[-1] if names else "*"  # skipcq: PYL-W0212
-            known = packages is not None and packages.outside(spec, path)
+            known = packages is not None and packages.outside(spec, path) and not (self._may_be_ours(name, "js") and self._adds_to(spec))
             return [], not known and (spec.startswith(".") or name in ("*", "default") or self._may_be_ours(name, "js"))
         if names[:1] == ["*"]:
             names = names[1:]
         ways = [self._js_gives(each, names, steps) for each in files] if names else []
         return self._either([way for way in ways if way[0]] or ways) if ways else ([], True)
+
+    def _adds_to(self, spec):
+        """Whether a file of the project says what is in the module [spec]: ``declare module "lib" {``."""
+        declares = re.compile(rf"\bdeclare\s+module\s+['\"]{re.escape(spec)}['\"]")
+        return any(declares.search(text) for lines in self.lines_with("module").values() for text in lines.values())
 
     def _js_files(self, spec, path):
         """The files of the project that [spec] is to the file [path]."""

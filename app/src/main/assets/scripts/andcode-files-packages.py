@@ -31,6 +31,8 @@ _BUILTINS = set(
     "https inspector module net os path perf_hooks process punycode querystring readline repl stream string_decoder sys timers tls "
     "trace_events tty url util v8 vm wasi worker_threads zlib".split()
 )
+_IN_BUILTINS = {"promises", "strict", "posix", "win32", "types", "web", "consumers"}  # what those have in them: ``fs/promises``
+_SEARCHES = re.compile(r"\b(?:modules|modulePaths|moduleDirectories|root)\b['\"]?\s*:\s*\[")  # where a bundler or a test runner looks for a module by its name
 MAX_EXTENDS = 8  # settings that take more from others, one after another, are followed no further
 PY_MANIFESTS = re.compile(r"(?:^|/)(?:[\w-]*requirements[\w.-]*\.(?:txt|in)|requirements/[^/]+\.(?:txt|in)|pyproject\.toml|Pipfile|setup\.(?:py|cfg)|tox\.ini)$")
 _PY_TAKES = re.compile(r"^[ \t]*(?:install_requires|tests_require|setup_requires|requires|deps)[ \t]*=[ \t]*(?:\[([^\]]*)\]|([^\n]*(?:\n[ \t]+[^\n]*)*))", re.MULTILINE)
@@ -103,11 +105,11 @@ def _sources(folder, manifest, path):
 
 
 def python_takes(texts):
-    """The first words, in lower case, of the modules of what a Python project says it takes from others in [texts], {the name of a file that
+    """In lower case, the modules of what a Python project says it takes from others in [texts], {the name of a file that
     PY_MANIFESTS takes: its text}, without what is its own."""
     said = [_said_to_take(name.rsplit("/", 1)[-1], text) for name, text in texts.items()]
     found, own = ({each.lower().replace("-", "_") for one in said for each in one[part]} for part in (0, 1))
-    return {each.partition(".")[0] for each in found - own} | {_PY_MODULES[each] for each in found - own if each in _PY_MODULES}
+    return (found - own) | {_PY_MODULES[each] for each in found - own if each in _PY_MODULES}
 
 
 def _said_to_take(name, text):
@@ -116,7 +118,7 @@ def _said_to_take(name, text):
         return _packages(text.split("\n")), []
     if name in ("setup.py", "setup.cfg", "tox.ini"):
         listed = [re.split(r"[\n,]|(?<=['\"])|(?=['\"])", listed) if listed else lines.split("\n") for listed, lines in _PY_TAKES.findall(text)]
-        return _packages([each for one in listed for each in one]), re.findall(r"^[ \t]*name\s*=\s*['\"]?([\w.-]+)", text, re.MULTILINE)
+        return _packages([each for one in listed for each in one]), re.findall(r"(?:^[ \t]*|[(,]\s*)(?:name|NAME)\s*=\s*['\"]?([\w.-]+)", text, re.MULTILINE)
     said = _toml(text)
     return _packages(_taken(said)), _strings([_table(said, "project").get("name"), _table(said, "tool", "poetry").get("name")])
 
@@ -172,6 +174,7 @@ class Packages:
         self.paths = sorted((each for each in map(self._paths_of, self.settings) if each), key=lambda each: -len(each[0]))
         self.imports.sort(key=lambda each: -len(each[0]))
         self._known = {}
+        self._given = {}  # the name of a module of Node -> whether the settings of a bundler or a test runner may give it to another one
 
     def _add(self, path, said):
         folder = os.path.dirname(path)
@@ -275,12 +278,16 @@ class Packages:
 
     def outside(self, spec, caller):
         """Whether [spec] is a package from elsewhere in the file [caller]: one of Node, or one that a package.json around it names."""
-        name, folder = _named(spec)[0], os.path.dirname(caller)
-        if name in self.packages:
+        (name, inner), folder = _named(spec), os.path.dirname(caller)
+        if name in self.packages or self.inside(spec, caller) is not None:
             return False
         if name.startswith("node:"):
             return True
-        if name in _BUILTINS:
+        if name in _BUILTINS and (not inner or inner in _IN_BUILTINS):
+            if name not in self._given:
+                self._given[name] = self._aliased(name) or any(_SEARCHES.search(self.text(path) or "") for path in self.configs)
+            if self._given[name]:
+                return False
             return not any("baseUrl" in str(said.get("compilerOptions")) for path, said in self.settings.items() if _within(folder, os.path.dirname(path)))
         return any(name in names for around, names in self.takes if _within(folder, around))
 
