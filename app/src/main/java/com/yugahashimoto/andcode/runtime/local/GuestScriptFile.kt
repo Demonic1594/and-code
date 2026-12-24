@@ -17,3 +17,16 @@ internal fun replaceGuestScript(
 ) {
     GuestFiles.write(rootfs, relativePath, GuestFiles.EXECUTABLE) { output -> content.copyTo(output) }
 }
+
+/**
+ * Deletes the compiled code Python keeps for the guest scripts in `usr/local/bin`, to be called once they
+ * have been replaced. Python runs what it finds there, and a file can be marked as never compared with
+ * its source, so one the guest put there would outlive the script it stands for. The files server kept
+ * its own under `/root/.cache` before, where nothing reads it any more; that goes too. A link is
+ * removed itself, never followed.
+ */
+internal fun deleteCompiledGuestScripts(rootfs: File) {
+    COMPILED_SCRIPT_FOLDERS.forEach { GuestFiles.deleteTree(rootfs, it) }
+}
+
+private val COMPILED_SCRIPT_FOLDERS = listOf("usr/local/bin/__pycache__", "root/.cache/and-code/pycache")

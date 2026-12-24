@@ -73,4 +73,35 @@ class GuestScriptFileTest {
 
         assertEquals(emptyList<String>(), appFolder.list()!!.toList())
     }
+
+    @Test
+    fun `the compiled code of the scripts goes and the scripts stay`() {
+        val rootfs = temp.newFolder("rootfs")
+        val script = File(rootfs, "usr/local/bin/tool.py").apply { parentFile!!.mkdirs() }.apply { writeText("pass\n") }
+        val compiled = File(rootfs, "usr/local/bin/__pycache__/tool.cpython-314.pyc")
+        val earlier = File(rootfs, "root/.cache/and-code/pycache/0123.cpython-314.bin")
+        val other = File(rootfs, "root/.cache/and-code/mcp-lazy/tools.json")
+        listOf(compiled, earlier, other).forEach { file -> file.apply { parentFile!!.mkdirs() }.writeText("x") }
+
+        deleteCompiledGuestScripts(rootfs)
+
+        assertFalse(compiled.parentFile!!.exists())
+        assertFalse(earlier.parentFile!!.exists())
+        assertTrue(script.isFile)
+        assertTrue(other.isFile)
+    }
+
+    @Test
+    fun `a linked folder of compiled code is unlinked and what it points at stays`() {
+        val rootfs = temp.newFolder("rootfs")
+        val bin = File(rootfs, "usr/local/bin").apply { mkdirs() }
+        val appFile = File(temp.newFolder("files"), "settings.json").apply { writeText("{}") }
+        val link = File(bin, "__pycache__").toPath()
+        Files.createSymbolicLink(link, appFile.parentFile!!.toPath())
+
+        deleteCompiledGuestScripts(rootfs)
+
+        assertFalse(Files.isSymbolicLink(link))
+        assertEquals("{}", appFile.readText())
+    }
 }
