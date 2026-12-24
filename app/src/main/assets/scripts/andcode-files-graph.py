@@ -142,7 +142,7 @@ _CTOR_CHAIN = re.compile(r"(?<![\w$.])(?:new\s+)?([A-Z][\w$]*)\s*(?:<[^<>()]*>)?
 # `this._store.` and `self._store.`: a field of the class the call is in, which no local can hide.
 _OWN_FIELD = re.compile(r"\b(?:this|self)\s*(?:\.|->)\s*#?\s*$")
 _IMPORT_LINE = re.compile(
-    r"^\s*(?:import\b|package\b|from\s+\S+\s+import\b|using\b|#\s*include\b|export\s+(?:\*|\{[^}]*\})\s+from\b|use\b)"
+    r"^\s*(?:(?:import|using|use)\b(?!\s*\()|package\b|from\s+\S+\s+import\b|#\s*include\b|export\s+(?:\*|\{[^}]*\})\s+from\b)"
     r"|\brequire\s*\(\s*['\"]"
 )
 _STRINGS_IN_LINE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`(?:\\.|[^`\\])*`')
@@ -1502,7 +1502,7 @@ def _is_started_in(folder, root):
     if (root, folder) not in held:
         here = Path(root, *folder)
         # By the name of a module that imports the same name itself a library is meant: ``from celery import Celery`` in ``celery.py``.
-        beside = [name for name in _only_there(here, root) if not (here / f"{name}.py").is_file() or name not in _tops_brought(here / f"{name}.py", name)]
+        beside = [name for name in _only_there(here, root) if not (here / f"{name}.py").is_file() or name not in _tops_brought(here / f"{name}.py", re.escape(name))]
         below = [str(each) for each in S.list_files(root) if beside and str(each).endswith(".py") and str(each).startswith(f"{here}{os.sep}")]
         either = "|".join(map(re.escape, beside))
         held[root, folder] = any(

@@ -1468,3 +1468,1525 @@ fun Screen(rows: List<Int>) {
 }
 ???? asks about
 A.kt:9
+
+#### Java: a class is followed to the one it stands on, whatever its header calls that
+$ {"file": "a/Builder.java", "symbol": "Builder.build"}
+---- a/Builder.java
+package a;
+
+public interface Builder<T> {
+    T build();
+}
+---- c/Builder.java
+package c;
+
+public interface Builder<T> {
+    T build();
+}
+---- b/One.java
+package b;
+
+import c.Builder;
+
+public class One {
+    public static class Mine implements a.Builder<One> {
+        @Override
+        public One build() {
+            return null;
+        }
+    }
+
+    public static class Other implements Builder<One> {
+        @Override
+        public One build() {
+            return null;
+        }
+    }
+
+    public static class Library implements org.x.Builder<One> {
+        @Override
+        public One build() {
+            return null;
+        }
+    }
+}
+---- b/Two.java
+package b;
+
+public class Two {
+    public static class Builder implements a.Builder<Two> {
+        @Override
+        public Two build() {
+            return null;
+        }
+    }
+}
+++++ a/Builder.java
+package a;
+
+public interface Builder<T> {
+    T zzNew();
+}
+++++ b/One.java
+package b;
+
+import c.Builder;
+
+public class One {
+    public static class Mine implements a.Builder<One> {
+        @Override
+        public One zzNew() {
+            return null;
+        }
+    }
+
+    public static class Other implements Builder<One> {
+        @Override
+        public One build() {
+            return null;
+        }
+    }
+
+    public static class Library implements org.x.Builder<One> {
+        @Override
+        public One build() {
+            return null;
+        }
+    }
+}
+++++ b/Two.java
+package b;
+
+public class Two {
+    public static class Builder implements a.Builder<Two> {
+        @Override
+        public Two zzNew() {
+            return null;
+        }
+    }
+}
+
+#### Java: a method is renamed on what is of its class, and not on what is of another class of that name
+$ {"file": "a/Request.java", "symbol": "Request.send"}
+---- a/Request.java
+package a;
+
+public class Request {
+    public int send() {
+        return 1;
+    }
+}
+---- c/Request.java
+package c;
+
+public class Request {
+    public int send() {
+        return 2;
+    }
+}
+---- b/App.java
+package b;
+
+import c.Request;
+import java.util.function.ToIntFunction;
+
+public class App {
+    private final a.Request first = new a.Request();
+    private final Request second = new Request();
+
+    int made() {
+        return new a.Request().send() + new Request().send();
+    }
+
+    int told(a.Request one, Request two) {
+        return one.send() + two.send() + this.first.send() + this.second.send();
+    }
+
+    int refer() {
+        ToIntFunction<a.Request> mine = a.Request::send;
+        ToIntFunction<Request> other = Request::send;
+        return mine.applyAsInt(first) + other.applyAsInt(second);
+    }
+}
+++++ a/Request.java
+package a;
+
+public class Request {
+    public int zzNew() {
+        return 1;
+    }
+}
+++++ b/App.java
+package b;
+
+import c.Request;
+import java.util.function.ToIntFunction;
+
+public class App {
+    private final a.Request first = new a.Request();
+    private final Request second = new Request();
+
+    int made() {
+        return new a.Request().zzNew() + new Request().send();
+    }
+
+    int told(a.Request one, Request two) {
+        return one.zzNew() + two.send() + this.first.zzNew() + this.second.send();
+    }
+
+    int refer() {
+        ToIntFunction<a.Request> mine = a.Request::zzNew;
+        ToIntFunction<Request> other = Request::send;
+        return mine.applyAsInt(first) + other.applyAsInt(second);
+    }
+}
+
+#### Kotlin: a class is followed to the one it stands on, whatever its header calls that
+$ {"file": "a/Builder.kt", "symbol": "Builder.build"}
+---- a/Builder.kt
+package a
+
+interface Builder<T> {
+    fun build(): T
+}
+---- c/Builder.kt
+package c
+
+interface Builder<T> {
+    fun build(): T
+}
+---- b/Names.kt
+package b
+
+typealias Named<T> = a.Builder<T>
+---- b/One.kt
+package b
+
+import a.Builder as Base
+import c.Builder
+
+class Mine : Base<Int> {
+    override fun build() = 1
+}
+
+class ByAlias : Named<Int> {
+    override fun build() = 2
+}
+
+class Other : Builder<Int> {
+    override fun build() = 3
+}
+
+class Library : org.x.Builder<Int> {
+    override fun build() = 4
+}
+++++ a/Builder.kt
+package a
+
+interface Builder<T> {
+    fun zzNew(): T
+}
+++++ b/One.kt
+package b
+
+import a.Builder as Base
+import c.Builder
+
+class Mine : Base<Int> {
+    override fun zzNew() = 1
+}
+
+class ByAlias : Named<Int> {
+    override fun zzNew() = 2
+}
+
+class Other : Builder<Int> {
+    override fun build() = 3
+}
+
+class Library : org.x.Builder<Int> {
+    override fun build() = 4
+}
+
+#### Kotlin: a method is renamed on what is of its class, and not on what is of another class of that name
+$ {"file": "a/Request.kt", "symbol": "Request.send"}
+---- a/Request.kt
+package a
+
+class Request {
+    fun send() = 1
+}
+---- c/Request.kt
+package c
+
+class Request {
+    fun send() = 2
+}
+---- b/App.kt
+package b
+
+import a.Request as Mine
+import c.Request
+
+class App(private val first: Mine, private val second: Request) {
+    fun made() = Mine().send() + Request().send() + a.Request().send()
+
+    fun told(one: Mine, two: Request) = one.send() + two.send() + this.first.send() + this.second.send()
+
+    fun blocks() = Mine().run { send() } + Request().run { send() } + with(Request()) { send() }
+
+    fun refer() = listOf(Mine::send, Request::send)
+}
+++++ a/Request.kt
+package a
+
+class Request {
+    fun zzNew() = 1
+}
+++++ b/App.kt
+package b
+
+import a.Request as Mine
+import c.Request
+
+class App(private val first: Mine, private val second: Request) {
+    fun made() = Mine().zzNew() + Request().send() + a.Request().zzNew()
+
+    fun told(one: Mine, two: Request) = one.zzNew() + two.send() + this.first.zzNew() + this.second.send()
+
+    fun blocks() = Mine().run { zzNew() } + Request().run { send() } + with(Request()) { send() }
+
+    fun refer() = listOf(Mine::zzNew, Request::send)
+}
+
+#### Kotlin: a function in a function hides the method of that name after it
+$ {"file": "app/T.kt", "symbol": "T.call", "line": 4}
+---- app/T.kt
+package app
+
+class T {
+    private fun call(op: String, n: Int = 0): String = op + n
+
+    fun one() = call("a")
+
+    fun two(): String {
+        val first = call("a")
+        fun call(vararg args: Pair<String, Any>): String = args.toString()
+        return call("a" to 1, "b" to 2) + first
+    }
+
+    fun three(): String {
+        if (one() == "a") {
+            fun call() = "b"
+        }
+        return call("a", 3)
+    }
+}
+???? asks about
+app/T.kt:11
+
+#### Kotlin: a function in a function hides one of the file
+$ {"file": "app/F.kt", "symbol": "call", "line": 3}
+---- app/F.kt
+package app
+
+fun call(op: String) = op
+
+fun one() = call("a")
+
+fun two(): String {
+    fun call(n: Int) = n.toString()
+    return call(1)
+}
+???? asks about
+app/F.kt:9
+
+#### Kotlin: a method is called on this where a function in the function has its name
+$ {"file": "app/T.kt", "symbol": "T.call", "line": 4}
+---- app/T.kt
+package app
+
+class T {
+    fun call(op: String) = op
+
+    fun two(): String {
+        fun call(n: Int) = n.toString()
+        return this.call("a") + T().call("b")
+    }
+}
+++++ app/T.kt
+package app
+
+class T {
+    fun zzNew(op: String) = op
+
+    fun two(): String {
+        fun call(n: Int) = n.toString()
+        return this.zzNew("a") + T().zzNew("b")
+    }
+}
+
+#### Java: a static import names a subclass that only has the method from its base
+$ {"file": "far/Top.java", "symbol": "Top.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static void run() {}
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+}
+---- near/Use.java
+package near;
+
+import static far.Low.run;
+
+class Use {
+    void go() {
+        run();
+    }
+}
+++++ far/Top.java
+package far;
+
+public class Top {
+    public static void zzNew() {}
+}
+++++ near/Use.java
+package near;
+
+import static far.Low.zzNew;
+
+class Use {
+    void go() {
+        zzNew();
+    }
+}
+
+#### Kotlin: a static method of Java is imported by a subclass of its class
+$ {"file": "far/Top.java", "symbol": "Top.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static void run() {}
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+}
+---- near/Use.kt
+package near
+
+import far.Low.run
+
+fun go() {
+    run()
+}
+++++ far/Top.java
+package far;
+
+public class Top {
+    public static void zzNew() {}
+}
+++++ near/Use.kt
+package near
+
+import far.Low.zzNew
+
+fun go() {
+    zzNew()
+}
+
+#### Java: a subclass has another method of the name, and the import of it brings in both
+$ {"file": "far/Top.java", "symbol": "Top.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static void run() {}
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+    public static void run(int n) {}
+}
+---- near/Use.java
+package near;
+
+import static far.Low.run;
+
+class Use {
+    void go() {
+        run();
+    }
+}
+???? asks about
+near/Use.java:3
+near/Use.java:7
+
+#### Java: a call on a subclass that has another method of the name
+$ {"file": "far/Top.java", "symbol": "Top.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static void run() {}
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+    public static void run(int n) {}
+}
+---- near/Use.java
+package near;
+
+import far.Low;
+
+class Use {
+    void go() {
+        Low.run();
+        Low.run(1);
+    }
+}
+???? asks about
+near/Use.java:7
+near/Use.java:8
+
+#### Java: all static names of a subclass are imported
+$ {"file": "far/Top.java", "symbol": "Top.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static void run() {}
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+}
+---- near/Use.java
+package near;
+
+import static far.Low.*;
+
+class Use {
+    void go() {
+        run();
+    }
+}
+++++ far/Top.java
+package far;
+
+public class Top {
+    public static void zzNew() {}
+}
+++++ near/Use.java
+package near;
+
+import static far.Low.*;
+
+class Use {
+    void go() {
+        zzNew();
+    }
+}
+
+#### Java: a static import names a subclass whose own method hides it
+$ {"file": "far/Top.java", "symbol": "Top.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static int run() { return 1; }
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+    public static int run() { return 2; }
+}
+---- near/Use.java
+package near;
+
+import static far.Low.run;
+
+class Use {
+    int go() {
+        return run();
+    }
+}
+++++ far/Top.java
+package far;
+
+public class Top {
+    public static int zzNew() { return 1; }
+}
+
+#### Java: a static import names a class inside a subclass
+$ {"file": "far/Top.java", "symbol": "Top.Kit.run", "line": 5}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static class Kit {
+        public static void run() {}
+    }
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+    public static class Tool extends Kit {
+    }
+}
+---- near/Use.java
+package near;
+
+import static far.Low.Tool.run;
+
+class Use {
+    void go() {
+        run();
+    }
+}
+++++ far/Top.java
+package far;
+
+public class Top {
+    public static class Kit {
+        public static void zzNew() {}
+    }
+}
+++++ near/Use.java
+package near;
+
+import static far.Low.Tool.zzNew;
+
+class Use {
+    void go() {
+        zzNew();
+    }
+}
+
+#### Java: a class inherits a static method two classes up, and another file imports the same name of a stranger
+$ {"file": "far/Top.java", "symbol": "Top.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static void run() {}
+}
+---- far/Mid.java
+package far;
+
+public class Mid extends Top {
+}
+---- far/Low.java
+package far;
+
+public class Low extends Mid {
+}
+---- far/Else.java
+package far;
+
+public class Else extends java.util.ArrayList<String> {
+    public static void run() {}
+}
+---- near/Use.java
+package near;
+
+import static far.Low.run;
+
+class Use {
+    void go() {
+        run();
+    }
+}
+---- near/Not.java
+package near;
+
+import static far.Else.run;
+
+class Not {
+    void go() {
+        run();
+    }
+}
+++++ far/Top.java
+package far;
+
+public class Top {
+    public static void zzNew() {}
+}
+++++ near/Use.java
+package near;
+
+import static far.Low.zzNew;
+
+class Use {
+    void go() {
+        zzNew();
+    }
+}
+
+#### Kotlin: a method of an object is imported by the object that has it from its base
+$ {"file": "far/Top.kt", "symbol": "Top.run", "line": 4}
+---- far/Top.kt
+package far
+
+open class Top {
+    fun run() = 1
+}
+
+object Low : Top()
+---- near/Use.kt
+package near
+
+import far.Low.run
+
+fun go() = run()
+++++ far/Top.kt
+package far
+
+open class Top {
+    fun zzNew() = 1
+}
+
+object Low : Top()
+++++ near/Use.kt
+package near
+
+import far.Low.zzNew
+
+fun go() = zzNew()
+
+#### Java: a subclass has another method of the name, and all static names of it are imported
+$ {"file": "far/Top.java", "symbol": "Top.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static void run(final String who, java.util.Map<String, Integer> all) {}
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+    public static void run(int n) {}
+}
+---- near/Use.java
+package near;
+
+import static far.Low.*;
+
+class Use {
+    void go() {
+        run("", null);
+    }
+}
+???? asks about
+near/Use.java:7
+
+#### Java: a static method that takes the same under other names is hidden
+$ {"file": "far/Top.java", "symbol": "Top.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static void run(final String who, java.util.Map<String, Integer> all) {}
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+    public static void run(String name, java.util.Map<String, Integer> rest) {}
+}
+---- near/Use.java
+package near;
+
+import static far.Low.run;
+
+class Use {
+    void go() {
+        run("", null);
+        far.Low.run("", null);
+    }
+}
+++++ far/Top.java
+package far;
+
+public class Top {
+    public static void zzNew(final String who, java.util.Map<String, Integer> all) {}
+}
+
+#### Kotlin: the companion of a class has the method from its base, and an import names it there
+$ {"file": "far/Top.kt", "symbol": "Top.run", "line": 4}
+---- far/Top.kt
+package far
+
+open class Top {
+    fun run() = 1
+}
+
+class Low { companion object : Top() }
+---- near/Use.kt
+package near
+
+import far.Low.Companion.run
+
+fun go() = run()
+???? asks about
+near/Use.kt:3
+near/Use.kt:5
+
+#### Kotlin: all names of a subclass in Java are imported
+$ {"file": "far/Top.java", "symbol": "Top.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static void run() {}
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+}
+---- near/Use.kt
+package near
+
+import far.Low.*
+
+fun go() = run()
+++++ far/Top.java
+package far;
+
+public class Top {
+    public static void zzNew() {}
+}
+++++ near/Use.kt
+package near
+
+import far.Low.*
+
+fun go() = zzNew()
+
+#### Kotlin: the companion of a class has its own method of the name, and an import names it there
+$ {"file": "far/Top.kt", "symbol": "Top.run", "line": 4}
+---- far/Top.kt
+package far
+
+open class Top {
+    fun run() = 1
+}
+
+class Low {
+    companion object {
+        fun run() = 2
+    }
+}
+---- near/Use.kt
+package near
+
+import far.Low.Companion.run
+
+fun go() = run()
+???? asks about
+near/Use.kt:5
+
+#### Java: the class of the method has another one of the name from above, and imports of it bring in both
+$ {"file": "far/Low.java", "symbol": "Low.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static void run(String who) {}
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+    public static void run(int n) {}
+}
+---- near/Use.java
+package near;
+
+import static far.Low.run;
+
+class Use {
+    void go() {
+        run("x");
+        far.Low.run(1);
+    }
+}
+???? asks about
+near/Use.java:3
+near/Use.java:7
+near/Use.java:8
+
+#### Java: a class has two static methods of the name from above, and calls them without a class
+$ {"file": "far/Low.java", "symbol": "Low.run", "line": 4}
+---- far/Top.java
+package far;
+
+public class Top {
+    public static void run(String who) {}
+}
+---- far/Low.java
+package far;
+
+public class Low extends Top {
+    public static void run(int n) {}
+}
+---- near/Use.java
+package near;
+
+class Use extends far.Low {
+    void go() {
+        run("x");
+        this.run(1);
+    }
+}
+???? asks about
+near/Use.java:5
+near/Use.java:6
+
+#### Java: a class has one of its own by the name of one beside it
+$ {"file": "p/Report.java", "symbol": "Report.Builder.build", "line": 5}
+---- p/Builder.java
+package p;
+
+public class Builder {
+    public String build() { return "top"; }
+}
+---- p/Report.java
+package p;
+
+public class Report {
+    public static class Builder {
+        public Report build() { return new Report(); }
+    }
+
+    public static Report empty() {
+        return new Builder().build();
+    }
+
+    static Report made(Builder b) {
+        return b.build();
+    }
+}
+---- p/Use.java
+package p;
+
+class Use {
+    String go(Builder b) {
+        return b.build() + new Builder().build() + new Report.Builder().build();
+    }
+}
+++++ p/Report.java
+package p;
+
+public class Report {
+    public static class Builder {
+        public Report zzNew() { return new Report(); }
+    }
+
+    public static Report empty() {
+        return new Builder().zzNew();
+    }
+
+    static Report made(Builder b) {
+        return b.zzNew();
+    }
+}
+++++ p/Use.java
+package p;
+
+class Use {
+    String go(Builder b) {
+        return b.build() + new Builder().build() + new Report.Builder().zzNew();
+    }
+}
+
+#### Java: the class beside one that has one of its own by the name
+$ {"file": "p/Builder.java", "symbol": "Builder.build", "line": 4}
+---- p/Builder.java
+package p;
+
+public class Builder {
+    public String build() { return "top"; }
+}
+---- p/Report.java
+package p;
+
+public class Report {
+    public static class Builder {
+        public Report build() { return new Report(); }
+    }
+
+    private final Builder own = new Builder();
+
+    Report empty() {
+        return new Builder().build() != null ? own.build() : null;
+    }
+}
+---- p/Use.java
+package p;
+
+class Use {
+    String go(Builder b) {
+        return b.build();
+    }
+}
+++++ p/Builder.java
+package p;
+
+public class Builder {
+    public String zzNew() { return "top"; }
+}
+++++ p/Use.java
+package p;
+
+class Use {
+    String go(Builder b) {
+        return b.zzNew();
+    }
+}
+
+#### Java: a class has one by the name from the class it stands on
+$ {"file": "p/Base.java", "symbol": "Base.Builder.build", "line": 5}
+---- p/Builder.java
+package p;
+
+public class Builder {
+    public String build() { return "top"; }
+}
+---- p/Base.java
+package p;
+
+public class Base {
+    public static class Builder {
+        public Base build() { return new Base(); }
+    }
+}
+---- p/Report.java
+package p;
+
+public class Report extends Base {
+    Base empty(Builder b) {
+        return b == null ? new Builder().build() : b.build();
+    }
+}
+++++ p/Base.java
+package p;
+
+public class Base {
+    public static class Builder {
+        public Base zzNew() { return new Base(); }
+    }
+}
+++++ p/Report.java
+package p;
+
+public class Report extends Base {
+    Base empty(Builder b) {
+        return b == null ? new Builder().zzNew() : b.zzNew();
+    }
+}
+
+#### Kotlin: a class has one of its own by the name of one beside it
+$ {"file": "p/Report.kt", "symbol": "Report.Log.go", "line": 5}
+---- p/Log.kt
+package p
+
+class Log {
+    fun go(n: Int) = n
+}
+---- p/Report.kt
+package p
+
+class Report {
+    class Log {
+        fun go(n: Int) = -n
+    }
+
+    fun one() = Log().go(1)
+
+    fun two(log: Log) = log.go(1)
+
+    fun three() = Log().run { go(1) }
+
+    fun four() = with(Log()) { go(1) }
+}
+---- p/Use.kt
+package p
+
+fun use(log: Log) = log.go(1) + Log().go(2) + Report.Log().go(3)
+++++ p/Report.kt
+package p
+
+class Report {
+    class Log {
+        fun zzNew(n: Int) = -n
+    }
+
+    fun one() = Log().zzNew(1)
+
+    fun two(log: Log) = log.zzNew(1)
+
+    fun three() = Log().run { zzNew(1) }
+
+    fun four() = with(Log()) { zzNew(1) }
+}
+++++ p/Use.kt
+package p
+
+fun use(log: Log) = log.go(1) + Log().go(2) + Report.Log().zzNew(3)
+
+#### Kotlin: a value of a function hides the field of the name
+$ {"file": "p/Log.kt", "symbol": "Log.go", "line": 4}
+---- p/Log.kt
+package p
+
+class Log {
+    fun go(n: Int) = n
+}
+
+class Other {
+    fun go(n: Int) = -n
+}
+
+fun make() = Log()
+---- p/Use.kt
+package p
+
+class Use(private val logs: List<Log>) {
+    private val log: Other = Other()
+
+    fun one(): Int {
+        val log = make()
+        return log.go(1)
+    }
+
+    fun two() {
+        for (log in logs) {
+            log.go(1)
+        }
+    }
+
+    fun three() = logs.map { log ->
+        log.go(1)
+    }
+
+    fun four() = log.go(1)
+}
+???? asks about
+p/Use.kt:8
+p/Use.kt:13
+p/Use.kt:18
+
+#### Java: a value of a method hides the field of the name
+$ {"file": "p/Log.java", "symbol": "Log.go", "line": 4}
+---- p/Log.java
+package p;
+
+public class Log {
+    public int go(int n) { return n; }
+    static Log make() { return new Log(); }
+}
+---- p/Other.java
+package p;
+
+public class Other {
+    public int go(int n) { return -n; }
+}
+---- p/Use.java
+package p;
+
+import java.util.List;
+
+class Use {
+    private final Other log = new Other();
+
+    int one() {
+        var log = Log.make();
+        return log.go(1);
+    }
+
+    void two(List<Log> logs) {
+        for (var log : logs) {
+            log.go(1);
+        }
+    }
+
+    void three(List<Log> logs) {
+        logs.forEach((log) -> {
+            log.go(1);
+        });
+    }
+
+    int four() {
+        return log.go(1);
+    }
+}
+???? asks about
+p/Use.java:10
+p/Use.java:15
+p/Use.java:21
+
+#### Java: a class of a library has the name of one of the project
+$ {"file": "p/Client.java", "symbol": "Client.send", "line": 4}
+---- p/Client.java
+package p;
+
+public class Client {
+    public int send(int n) { return n; }
+}
+---- q/Use.java
+package q;
+
+import lib.x.Client;
+
+class Use {
+    int one(Client c) {
+        return c.send(1) + new Client().send(2) + new p.Client().send(3);
+    }
+}
+++++ p/Client.java
+package p;
+
+public class Client {
+    public int zzNew(int n) { return n; }
+}
+++++ q/Use.java
+package q;
+
+import lib.x.Client;
+
+class Use {
+    int one(Client c) {
+        return c.send(1) + new Client().send(2) + new p.Client().zzNew(3);
+    }
+}
+
+#### Kotlin: a class of a library has the name of one of the project
+$ {"file": "p/Client.kt", "symbol": "Client.send", "line": 4}
+---- p/Client.kt
+package p
+
+class Client {
+    fun send(n: Int) = n
+}
+---- q/Use.kt
+package q
+
+import lib.x.Client
+
+fun one(c: Client) = c.send(1) + Client().send(2) + p.Client().send(3)
+++++ p/Client.kt
+package p
+
+class Client {
+    fun zzNew(n: Int) = n
+}
+++++ q/Use.kt
+package q
+
+import lib.x.Client
+
+fun one(c: Client) = c.send(1) + Client().send(2) + p.Client().zzNew(3)
+
+#### Kotlin: a function has a class of its own by the name
+$ {"file": "p/Log.kt", "symbol": "Log.go", "line": 4}
+---- p/Log.kt
+package p
+
+class Log {
+    fun go(n: Int) = n
+}
+---- p/Use.kt
+package p
+
+fun one(): Int {
+    class Log {
+        fun go(n: Int) = -n
+    }
+    return Log().go(1)
+}
+
+fun two() = Log().go(1)
+++++ p/Log.kt
+package p
+
+class Log {
+    fun zzNew(n: Int) = n
+}
+++++ p/Use.kt
+package p
+
+fun one(): Int {
+    class Log {
+        fun go(n: Int) = -n
+    }
+    return Log().go(1)
+}
+
+fun two() = Log().zzNew(1)
+
+#### Kotlin: the parameter of a function in a function has the name of a field
+$ {"file": "lib/Log.kt", "symbol": "Log.go", "line": 4}
+---- lib/Log.kt
+package lib
+
+class Log {
+    fun go(n: Int): Int = n
+}
+
+class Other {
+    fun go(n: Int): Int = n
+}
+---- app/App.kt
+package app
+
+import lib.Log
+import lib.Other
+
+class First {
+    private val sink: Log = Log()
+
+    fun run(): Int = sink.go(1)
+}
+
+class Second {
+    private val sink: Other = Other()
+
+    fun run(): Int {
+        fun inner(sink: Log): Int {
+            return sink.go(2)
+        }
+        val many = listOf(Log()).map { sink: Log -> sink.go(3) }
+        return sink.go(4) + inner(Log()) + many.size
+    }
+}
+++++ lib/Log.kt
+package lib
+
+class Log {
+    fun zzNew(n: Int): Int = n
+}
+
+class Other {
+    fun go(n: Int): Int = n
+}
+++++ app/App.kt
+package app
+
+import lib.Log
+import lib.Other
+
+class First {
+    private val sink: Log = Log()
+
+    fun run(): Int = sink.zzNew(1)
+}
+
+class Second {
+    private val sink: Other = Other()
+
+    fun run(): Int {
+        fun inner(sink: Log): Int {
+            return sink.zzNew(2)
+        }
+        val many = listOf(Log()).map { sink: Log -> sink.zzNew(3) }
+        return sink.go(4) + inner(Log()) + many.size
+    }
+}
+
+#### Java: a loop, a lambda and a pattern have the name of a field
+$ {"file": "lib/Log.java", "symbol": "Log.go", "line": 4}
+---- lib/Log.java
+package lib;
+
+public class Log {
+    public int go(int n) { return n; }
+}
+---- lib/Other.java
+package lib;
+
+public class Other {
+    public int go(int n) { return n; }
+}
+---- app/App.java
+package app;
+
+import java.util.List;
+import lib.Log;
+import lib.Other;
+
+class First {
+    private final Log sink = new Log();
+
+    void run(List<Other> others, Object given) {
+        sink.go(1);
+        for (Other sink : others) {
+            sink.go(2);
+        }
+        others.forEach((Other sink) -> {
+            sink.go(3);
+        });
+        if (given instanceof Other sink) {
+            sink.go(4);
+        }
+        sink.go(5);
+    }
+}
+
+class Second {
+    private final Other sink = new Other();
+
+    void run(List<Log> logs) {
+        sink.go(6);
+        for (Log sink : logs) {
+            sink.go(7);
+        }
+        sink.go(8);
+    }
+}
+++++ lib/Log.java
+package lib;
+
+public class Log {
+    public int zzNew(int n) { return n; }
+}
+++++ app/App.java
+package app;
+
+import java.util.List;
+import lib.Log;
+import lib.Other;
+
+class First {
+    private final Log sink = new Log();
+
+    void run(List<Other> others, Object given) {
+        sink.zzNew(1);
+        for (Other sink : others) {
+            sink.go(2);
+        }
+        others.forEach((Other sink) -> {
+            sink.go(3);
+        });
+        if (given instanceof Other sink) {
+            sink.go(4);
+        }
+        sink.zzNew(5);
+    }
+}
+
+class Second {
+    private final Other sink = new Other();
+
+    void run(List<Log> logs) {
+        sink.go(6);
+        for (Log sink : logs) {
+            sink.zzNew(7);
+        }
+        sink.go(8);
+    }
+}
+
+#### Kotlin: a value that is another one, or that of a function
+$ {"file": "lib/Log.kt", "symbol": "Log.go", "line": 4}
+---- lib/Log.kt
+package lib
+
+class Log {
+    fun go(n: Int): Int = n
+}
+
+class Other {
+    fun go(n: Int): Int = n
+}
+---- app/App.kt
+package app
+
+import lib.Log
+import lib.Other
+
+class Box(private val first: Log?, private val second: Other) {
+    private fun made(): Log = Log()
+
+    fun run(): Int {
+        val one = first ?: return 0
+        val two = second
+        val three = made()
+        return one.go(1) + two.go(2) + three.go(3)
+    }
+}
+++++ lib/Log.kt
+package lib
+
+class Log {
+    fun zzNew(n: Int): Int = n
+}
+
+class Other {
+    fun go(n: Int): Int = n
+}
+++++ app/App.kt
+package app
+
+import lib.Log
+import lib.Other
+
+class Box(private val first: Log?, private val second: Other) {
+    private fun made(): Log = Log()
+
+    fun run(): Int {
+        val one = first ?: return 0
+        val two = second
+        val three = made()
+        return one.zzNew(1) + two.go(2) + three.zzNew(3)
+    }
+}
+
+#### Java: a pattern that is denied gives its name to what follows
+$ {"file": "lib/Log.java", "symbol": "Log.go", "line": 4}
+---- lib/Log.java
+package lib;
+
+public class Log {
+    public int go(int n) { return n; }
+}
+---- lib/Other.java
+package lib;
+
+public class Other {
+    public int go(int n) { return n; }
+}
+---- app/App.java
+package app;
+
+import lib.Log;
+import lib.Other;
+
+class First {
+    private final Log sink = new Log();
+
+    int run(Object given) {
+        if (!(given instanceof Other sink)) {
+            return 0;
+        }
+        return sink.go(1);
+    }
+}
+???? asks about
+app/App.java:13

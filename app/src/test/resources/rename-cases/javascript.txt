@@ -1304,3 +1304,431 @@ export const all = {
   re: /x/,
   name: 3,
 }
+
+#### a class is followed to the one it stands on, whatever its header calls that
+$ {"file": "base.ts", "symbol": "Request.send"}
+---- base.ts
+export class Request {
+  send() {
+    return 1;
+  }
+}
+---- other.ts
+export class Request {
+  send() {
+    return 2;
+  }
+}
+---- index.ts
+export { Request as Passed } from "./base";
+export * as whole from "./base";
+---- alias.ts
+import { Request as Base } from "./base";
+
+export class Alias extends Base {
+  send() {
+    return 3;
+  }
+}
+---- module.ts
+import * as base from "./base";
+
+export class Request extends base.Request {
+  send() {
+    return 4;
+  }
+}
+---- passed.ts
+import { Passed, whole } from "./index";
+
+export class Last extends Passed {
+  send() {
+    return 5;
+  }
+}
+
+export class Whole extends whole.Request {
+  send() {
+    return 6;
+  }
+}
+---- library.ts
+import { Request as Base } from "lib";
+
+export class Library extends Base {
+  send() {
+    return 7;
+  }
+}
+---- elsewhere.ts
+import { Request as Base } from "./other";
+
+export class Elsewhere extends Base {
+  send() {
+    return 8;
+  }
+}
+++++ base.ts
+export class Request {
+  zzNew() {
+    return 1;
+  }
+}
+++++ alias.ts
+import { Request as Base } from "./base";
+
+export class Alias extends Base {
+  zzNew() {
+    return 3;
+  }
+}
+++++ module.ts
+import * as base from "./base";
+
+export class Request extends base.Request {
+  zzNew() {
+    return 4;
+  }
+}
+++++ passed.ts
+import { Passed, whole } from "./index";
+
+export class Last extends Passed {
+  zzNew() {
+    return 5;
+  }
+}
+
+export class Whole extends whole.Request {
+  zzNew() {
+    return 6;
+  }
+}
+
+#### a method is renamed on what is of its class, and not on what is of another class of that name
+$ {"file": "base.ts", "symbol": "Request.send"}
+---- base.ts
+export class Request {
+  send() {
+    return 1;
+  }
+}
+---- other.ts
+export class Request {
+  send() {
+    return 2;
+  }
+}
+---- app.ts
+import { Request as Base } from "./base";
+import { Request } from "./other";
+
+export function made() {
+  return [new Base().send(), new Request().send()];
+}
+
+export function told(request: Base, second: Request) {
+  return request.send() + second.send();
+}
+
+export class Box {
+  first = new Base();
+  second = new Request();
+
+  go() {
+    return [this.first.send(), this.second.send()];
+  }
+}
+++++ base.ts
+export class Request {
+  zzNew() {
+    return 1;
+  }
+}
+++++ app.ts
+import { Request as Base } from "./base";
+import { Request } from "./other";
+
+export function made() {
+  return [new Base().zzNew(), new Request().send()];
+}
+
+export function told(request: Base, second: Request) {
+  return request.zzNew() + second.send();
+}
+
+export class Box {
+  first = new Base();
+  second = new Request();
+
+  go() {
+    return [this.first.zzNew(), this.second.send()];
+  }
+}
+
+#### TypeScript: a parameter is of one class or of another
+$ {"file": "core.ts", "symbol": "User.save", "line": 2}
+---- core.ts
+export class User {
+  save(): void {}
+}
+
+export class Admin {
+  save(): void {}
+}
+---- app.ts
+import { Admin, User } from "./core";
+
+export function store(who: User | Admin): void {
+  who.save();
+}
+
+export function maybe(who: User | null, that?: Admin | undefined): void {
+  who?.save();
+  that?.save();
+}
+???? asks about
+app.ts:4
+
+#### TypeScript: only one of the classes that a value may be of is another
+$ {"file": "core.ts", "symbol": "User.save", "line": 2}
+---- core.ts
+export class User {
+  save(): void {}
+}
+
+export class Admin {
+  save(): void {}
+}
+---- app.ts
+import { Admin, User } from "./core";
+
+export function maybe(who: User | null, that?: Admin | undefined): void {
+  who?.save();
+  that?.save();
+}
+++++ core.ts
+export class User {
+  zzNew(): void {}
+}
+
+export class Admin {
+  save(): void {}
+}
+++++ app.ts
+import { Admin, User } from "./core";
+
+export function maybe(who: User | null, that?: Admin | undefined): void {
+  who?.zzNew();
+  that?.save();
+}
+
+#### JavaScript: a value is given another one that nothing says the class of
+$ {"file": "core.js", "symbol": "Log.go", "line": 2}
+---- core.js
+export class Log {
+  go(x) { return x; }
+}
+
+export class Other {
+  go(x) { return -x; }
+}
+
+export function make() {
+  return new Log();
+}
+---- app.js
+import { Log, Other, make } from "./core.js";
+
+export function one() {
+  let log = new Other();
+  log = make();
+  return log.go(1);
+}
+
+export class Holder {
+  log = new Other();
+
+  use(log) {
+    this.log = log;
+  }
+
+  go2() {
+    return this.log.go(1);
+  }
+}
+
+export function two(log = new Other()) {
+  return log.go(1);
+}
+
+two(new Log());
+???? asks about
+app.js:6
+app.js:17
+app.js:22
+
+#### JavaScript: a function inside has a value by the name of one around it
+$ {"file": "core.js", "symbol": "Log.go", "line": 2}
+---- core.js
+export class Log {
+  go(x) { return x; }
+}
+
+export class Other {
+  go(x) { return -x; }
+}
+---- app.js
+import { Log, Other } from "./core.js";
+
+const log = new Other();
+
+export const one = (log) => {
+  const x = 1;
+  return log.go(x);
+};
+
+export function two(logs) {
+  const log = new Other();
+  for (const log of logs) {
+    log.go(1);
+  }
+  return logs.map((log) => {
+    return log.go(2);
+  });
+}
+???? asks about
+app.js:7
+app.js:13
+app.js:16
+
+#### TypeScript: an interface takes a class that does not say that it implements it
+$ {"file": "core.ts", "symbol": "Log.go", "line": 2}
+---- core.ts
+export class Log {
+  go(x: number): number { return x; }
+}
+---- app.ts
+import { Log } from "./core";
+
+interface HasGo {
+  go(x: number): number;
+}
+
+function run(it: HasGo): number {
+  return it.go(1);
+}
+
+run(new Log());
+???? asks about
+app.ts:4
+app.ts:8
+
+#### JavaScript: a class of a library has the name of one of the project
+$ {"file": "client.js", "symbol": "Client.send", "line": 2}
+---- client.js
+export class Client {
+  send(x) { return x; }
+}
+---- app.js
+import { Client } from "some-http";
+import { Client as Own } from "./client.js";
+
+export function use() {
+  const c = new Client();
+  c.send(1);
+  new Client().send(2);
+  const own = new Own();
+  return own.send(3);
+}
+++++ client.js
+export class Client {
+  zzNew(x) { return x; }
+}
+++++ app.js
+import { Client } from "some-http";
+import { Client as Own } from "./client.js";
+
+export function use() {
+  const c = new Client();
+  c.send(1);
+  new Client().send(2);
+  const own = new Own();
+  return own.zzNew(3);
+}
+
+#### JavaScript: a line that begins with a call of a function named use
+$ {"file": "lib.js", "symbol": "Log.go", "line": 2}
+---- lib.js
+export class Log {
+  go(n) {
+    return n;
+  }
+}
+
+export class Other {
+  go(n) {
+    return n;
+  }
+}
+---- app.js
+import { Log, Other } from "./lib.js";
+
+const use = (x) => console.log(x);
+const sink = new Log();
+const that = new Other();
+use(sink.go(1));
+use(that.go(2));
+++++ lib.js
+export class Log {
+  zzNew(n) {
+    return n;
+  }
+}
+
+export class Other {
+  go(n) {
+    return n;
+  }
+}
+++++ app.js
+import { Log, Other } from "./lib.js";
+
+const use = (x) => console.log(x);
+const sink = new Log();
+const that = new Other();
+use(sink.zzNew(1));
+use(that.go(2));
+
+#### JavaScript: what a function gives is of no class that is seen
+$ {"file": "lib.js", "symbol": "Log.go", "line": 2}
+---- lib.js
+export class Log {
+  go(n) {
+    return n;
+  }
+}
+
+export class Other {
+  go(n) {
+    return n;
+  }
+}
+
+export function makeOther() {
+  return new Other();
+}
+---- app.js
+import { Log, makeOther } from "./lib.js";
+
+export function first() {
+  const sink = new Log();
+  return sink.go(1);
+}
+
+export function second() {
+  const sink = makeOther();
+  return sink.go(2);
+}
+???? asks about
+app.js:10
