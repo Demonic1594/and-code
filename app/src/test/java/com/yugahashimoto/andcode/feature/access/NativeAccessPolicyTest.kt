@@ -88,7 +88,9 @@ class NativeAccessPolicyTest {
     }
 
     @Test
-    fun `always on a file directly under the root covers only that file`() {
+    fun `always on a file directly under the root or the home folder covers only that file`() {
+        assertEquals("/root/.bashrc", NativeAccessPolicy.alwaysPattern("/root/.bashrc"))
+        assertEquals("/root/notes/**", NativeAccessPolicy.alwaysPattern("/root/notes/a.txt"))
         assertEquals("/app.apk", NativeAccessPolicy.alwaysPattern("/app.apk"))
         val deny = AccessRule(NativeTool.WATCH_FILE.id, NativeAccessPolicy.alwaysPattern("/app.apk"), AccessEffect.DENY)
         assertEquals(AccessVerdict.Allow, decide("/workspace/a.txt", deny))

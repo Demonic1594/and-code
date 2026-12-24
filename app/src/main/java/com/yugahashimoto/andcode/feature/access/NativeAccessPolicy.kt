@@ -115,7 +115,8 @@ object NativeAccessPolicy {
 
     /**
      * What "always" on a card for [path] saves: every file in the folder it is in, at any depth. A
-     * file directly under `/` saves only itself, so one answer never covers the whole file system.
+     * file directly in a folder that holds AndCode's own (`/`, `/root`) saves only itself, so one
+     * answer never covers the whole file system, or every key and sign-in under `/root`.
      */
     fun alwaysPattern(path: String): String = alwaysPattern(AccessTarget(path))
 
@@ -123,8 +124,8 @@ object NativeAccessPolicy {
     fun alwaysPattern(target: AccessTarget): String {
         val clean = canonical(target.path) ?: return target.path
         if (target.folder && clean != "/") return "$clean/**"
-        val folder = clean.substringBeforeLast('/')
-        return if (folder.isEmpty()) clean else "$folder/**"
+        val folder = clean.substringBeforeLast('/').ifEmpty { "/" }
+        return if (PROTECTED.any { isWithin(it, folder) }) clean else "$folder/**"
     }
 
     /** Whether [path] is on the phone's shared storage (`/sdcard`, `/storage`), which the app can read too. */
