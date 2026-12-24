@@ -99,6 +99,8 @@ class Bases:
         self._names = {}
         self._where = {}  # name -> the lines with it, see _look_for
         self._js = self._scripts = None
+        self._brought = {}  # the path of a file of Python that may import a name twice -> {a name: {(module, what it is there): True}}
+        self._told = {}  # what _bound was asked of a file outside of any class -> what it said
 
     # -- what is read of a file
 
@@ -307,6 +309,16 @@ class Bases:
         them, where it is that of this file."""
         if steps > MAX_STEPS:
             return [], True
+        key = path, tuple(words), steps
+        if node is None and key in self._told:
+            return self._told[key]
+        said = self._read(path, words, node, steps)
+        if node is None:
+            self._told[key] = said
+        return said
+
+    def _read(self, path, words, node, steps):
+        """What [_bound] says, read from the files."""
         python = self.graph._family(self.graph._language(path)) == "python"  # skipcq: PYL-W0212
         ways = self._its_own(path, words, node, steps)
         for module, what in self._brings(path, words[0], python):
@@ -346,8 +358,11 @@ class Bases:
             return []
         if not python or len(re.findall(rf"^(?=[^\n]*\bimport\b|[^\n=(]*,|\s*[\w.]+\s+as\b)[^\n]*\b{re.escape(name)}\b", self._text(path), re.MULTILINE)) < 2:
             return [tuple(entry)]
-        masked = self.graph._scan(self._text(path), "python")[2]  # skipcq: PYL-W0212
-        return list(dict.fromkeys(tuple(each) for called, each in self.graph.python_brings(masked) if called == name)) or [tuple(entry)]
+        if path not in self._brought:
+            masked, names = self.graph._scan(self._text(path), "python")[2], self._brought.setdefault(path, {})  # skipcq: PYL-W0212
+            for called, each in self.graph.python_brings(masked):
+                names.setdefault(called, {})[tuple(each)] = True
+        return list(self._brought[path].get(name, ())) or [tuple(entry)]
 
     def _given(self, path, name, python):
         """The words of each name that the file [path] gives [name] as another for: ``Base = lib.Request``, ``const Base = Request;``."""
