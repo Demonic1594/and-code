@@ -285,9 +285,10 @@ def _is_past(lines, start, number, lang):
     """Whether line [number] is past what line [start] declares, as far as that has no block: ``fun run() = log.go()`` at the end of a class,
     with what is after that, or before a property that has a block, which no symbol is made of."""
     line, first = lines[number - 1], lines[start - 1]
-    if not line.strip() or first.count("(") != first.count(")"):
+    if first.count("(") != first.count(")") or not re.match(r"\s*(?!where\b)[\w$@}]", line):
         return False
-    return _indent(line) < _indent(first) or lang == "kotlin" and _indent(line) == _indent(first) and re.match(r"\s*(?!where\b)[\w@}]", line) is not None
+    after = _indent(line) - _indent(first)
+    return after < 0 or after == 0 and lang == "kotlin" and re.search(r"\bfun\b", first) is not None  # a class may have ``@Inject`` and ``constructor(`` below it
 
 
 def _indented_end(lines, start):
