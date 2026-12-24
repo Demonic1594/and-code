@@ -187,7 +187,7 @@ internal object GuestSearchTools {
      */
     private const val SYNTAX_TREES_INSTALL_TIMEOUT_SECONDS = 50
 
-    /** The same for the start-up check, which has [GuestToolUpdate.TIMEOUT_MINUTES] in all: enough at 10 KB/s. */
+    /** The same for the start-up check, which nothing waits for: enough at 11 KB/s. */
     const val SYNTAX_TREES_UPDATE_TIMEOUT_SECONDS = 240
 
     /** The digests of the archives built for [flavor]'s C library. */
@@ -204,7 +204,7 @@ internal object GuestSearchTools {
      * Kotlin by line pattern until the start-up check installs it on a later day. The archive unpacks beside
      * [SYNTAX_TREES_HOME] and takes its place, by a rename, only when all of it is there: with no space left, or
      * stopped on the way, the packages of an earlier release stay and keep working, and no half of a library is
-     * ever loaded.
+     * ever loaded. Stopped just between the two renames, they are put back by the next run.
      * Nothing in the archive runs in the guest but the files server's own Python importing it.
      */
     fun syntaxStep(
@@ -221,9 +221,10 @@ internal object GuestSearchTools {
             TO_A_FRESH_FOLDER +
             "timeout $timeoutSeconds curl -fsSL -o \"\$d/syntax.tar.gz\" $DOWNLOAD_GUARDS \"$url\" && " +
             "echo \"\$s  \$d/syntax.tar.gz\" | sha256sum -c - >/dev/null 2>&1 && " +
-            "{ rm -rf $beside $before && install -d $beside && tar -xzf \"\$d/syntax.tar.gz\" -C $beside && " +
+            "{ { [ -e $SYNTAX_TREES_HOME ] || [ ! -e $before ] || mv $before $SYNTAX_TREES_HOME; } && " +
+            "rm -rf $beside $before && install -d $beside && tar -xzf \"\$d/syntax.tar.gz\" -C $beside && " +
             "{ [ ! -e $SYNTAX_TREES_HOME ] || mv $SYNTAX_TREES_HOME $before; } && " +
-            "mv $beside $SYNTAX_TREES_HOME; rm -rf $beside $before; }; " +
+            "{ mv $beside $SYNTAX_TREES_HOME || mv $before $SYNTAX_TREES_HOME; }; rm -rf $beside $before; }; " +
             ENDING_WELL
     }
 }

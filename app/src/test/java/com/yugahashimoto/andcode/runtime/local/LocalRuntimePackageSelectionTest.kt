@@ -108,9 +108,10 @@ class LocalRuntimePackageSelectionTest {
             assertTrue(
                 step,
                 step.contains(
-                    "sha256sum -c - >/dev/null 2>&1 && { rm -rf $home.new $home.old && install -d $home.new && " +
+                    "sha256sum -c - >/dev/null 2>&1 && { { [ -e $home ] || [ ! -e $home.old ] || mv $home.old $home; } && " +
+                        "rm -rf $home.new $home.old && install -d $home.new && " +
                         "tar -xzf \"\$d/syntax.tar.gz\" -C $home.new && { [ ! -e $home ] || mv $home $home.old; } && " +
-                        "mv $home.new $home; rm -rf $home.new $home.old; }; ",
+                        "{ mv $home.new $home || mv $home.old $home; }; rm -rf $home.new $home.old; }; ",
                 ),
             )
             // The start-up check, which nothing waits for, gives a slow connection longer.
@@ -156,15 +157,28 @@ class LocalRuntimePackageSelectionTest {
             whole.writeBytes(whole.readBytes().let { it.copyOf(it.size / 2) })
             val run = unpackSyntaxTrees(flavor, home, whole)
             assertEquals(run.lines.toString(), 0, run.exit)
-            assertEquals(listOf("earlier.so"), home.list().orEmpty().toList())
+            assertEquals(listOf(EARLIER_LIBRARY), home.list().orEmpty().toList())
             assertEquals("nothing is left beside it", listOf(home.name), home.parentFile?.list().orEmpty().toList())
+        }
+    }
+
+    @Test
+    fun `the syntax trees step puts the old packages back after a stop between its two renames`() {
+        GuestToolUpdate.Flavor.entries.forEach { flavor ->
+            val home = syntaxTreesOfAnEarlierRelease()
+            assertTrue(home.renameTo(File("${home.path}.old")))
+            val broken = syntaxTreesArchive()
+            broken.writeBytes(broken.readBytes().let { it.copyOf(it.size / 2) })
+            val run = unpackSyntaxTrees(flavor, home, broken)
+            assertEquals(run.lines.toString(), 0, run.exit)
+            assertEquals(listOf(EARLIER_LIBRARY), home.list().orEmpty().toList())
         }
     }
 
     private fun syntaxTreesOfAnEarlierRelease(): File =
         File(folder.newFolder(), "syntax").apply {
             mkdirs()
-            File(this, "earlier.so").writeText("the packages that work now")
+            File(this, EARLIER_LIBRARY).writeText("the packages that work now")
         }
 
     /** An archive like the release's: a library, then the file that ends it. */
@@ -335,6 +349,7 @@ class LocalRuntimePackageSelectionTest {
 
         // What the archive of the syntax trees has in the tests, before the file that ends it.
         const val LIBRARY = "grammar.so"
+        const val EARLIER_LIBRARY = "earlier.so"
         const val STEP_STARTS = " && {"
         const val STEP_ENDS = "true; }"
     }
