@@ -77,6 +77,7 @@ _NAMES = """
 (export_statement) @export
 (import_statement) @import
 (assignment_expression left: [(identifier) (member_expression object: (this))]) @given
+[(assignment_expression) (augmented_assignment_expression) (for_in_statement)] @put
 (arguments (string (string_fragment) @key))
 """
 _NAMES_OF_TYPES = """
@@ -375,7 +376,8 @@ def _any_of(types):
 
 
 _MORE = ("more",)  # beside what a list is written with: what is put into it later may be of another type
-_TAKES_AT_ONCE = {"member_expression", "subscript_expression", "for_in_statement"}  # what stands around a list that nothing else has
+_OF_ANOTHER = {"member_expression", "subscript_expression"}  # what names a member of something
+_TAKES_ONE = {"at", "every", "find", "findLast", "flatMap", "forEach", "map", "pop", "shift", "some"}  # methods of a list that give no list like it
 
 
 class _Types:
@@ -484,11 +486,18 @@ class _Types:
         return ("new", chain, made.start_byte) if "?" not in chain.split(".") else None
 
     def _array(self, node):
-        parts = [self.value(each) for each in node.named_children[: MAX_PARTS - 1] if each.type != "spread_element"]
-        holder = _bare_parent(node)
-        if parts and (holder is None or holder.type not in _TAKES_AT_ONCE):
+        held = [each for each in node.named_children if each.type != "comment"]
+        parts = [self.value(each) for each in held[: MAX_PARTS - 1] if each.type != "spread_element"]
+        if parts and (len(held) > 1 or not self._is_taken_at_once(node)):
             parts.append(_MORE)
         return "array", _any_of(parts) if parts else None
+
+    def _is_taken_at_once(self, node):
+        """Whether nothing but what stands around the list [node] has it, so that nothing is put into it: ``for (const each of [client])``."""
+        holder = _bare_parent(node)
+        if holder is None or holder.type != "member_expression":
+            return holder is not None and holder.type in ("subscript_expression", "for_in_statement")
+        return self.text(holder.child_by_field_name("property")) in _TAKES_ONE
 
     def _awaited(self, node):
         held = self.value(node.named_children[0]) if node.named_children else None
@@ -760,6 +769,8 @@ class _Reader(_Types):
             self.added.append((node.start_byte, node.end_byte))
         for node in captured.get("given", ()):
             self.take_later_value(node)
+        if self.comments is not None:
+            self._take_what_is_put(captured.get("put", ()))
 
     # what a declaration makes known
 
@@ -1323,15 +1334,47 @@ class _Reader(_Types):
         what is said to be of a type it says nothing, nor, but in JavaScript, of what was made of one."""
         left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
         if left.type == "identifier":
-            row = self._bound_at(self.text(left), left.start_byte)
-            places = [row[5]] if row is not None and row[4] in ("local", "at") else []
+            places = self._places_of(left)
         else:
             places = self._own_places(left, node)
-        made = self.value(right) if places else None
+        made = self._later_value(right) if places else None
         for place in places if made is not None else ():
             before = self.types.get(place)
             if before is None or self.comments is not None and before != made:
                 self.types[place] = _any_of([*(before[1] if before is not None and before[0] == "or" else [before] if before is not None else []), made])
+
+    def _later_value(self, right):
+        """What the [right] side of an assignment gives; in JavaScript, where nothing holds it to what was there, that it may be something else."""
+        made = self.value(right)
+        return _MORE if made is None and self.comments is not None and right.type not in _NONE else made
+
+    def _take_what_is_put(self, nodes):
+        """Takes what the assignments and loops [nodes] of a file of JavaScript give something else, by the name of a member (``held.client = other``), or by
+        a pattern: nothing says for sure what that is."""
+        put = {}  # the name of a member -> where it is given something
+        for node in nodes:
+            left = node.child_by_field_name("left")
+            for each in _given_in(left) if left is not None and node.child_by_field_name("kind") is None else ():
+                key, of = each.child_by_field_name("property") or each.child_by_field_name("index"), each.child_by_field_name("object")
+                if each == left and node.type == "assignment_expression" and (key is None or of.type == "this"):
+                    continue  # that is taken by take_later_value
+                if key is not None:
+                    put.setdefault(self.text(key).strip("#'\""), set()).add(node.start_byte)
+                else:
+                    self._may_be_more(self._places_of(each))
+        self._may_be_more([place for members in self.has.values() for name in put.keys() & members.keys() for place, _ in members[name] if put[name] - {place}])
+
+    def _places_of(self, name):
+        """Where the value is declared that [name], a node, means."""
+        row = self._bound_at(self.text(name), name.start_byte)
+        return [row[5]] if row is not None and row[4] in ("local", "at") else []
+
+    def _may_be_more(self, places):
+        """Adds to what the values at [places] are said to be that it may be something else; not to what a comment says of one."""
+        for place in places:
+            before = self.types.get(place)
+            if before is not None and before[0] not in ("name", "self"):
+                self.types[place] = _any_of([*(before[1] if before[0] == "or" else [before]), _MORE])
 
     def _own_places(self, left, node):
         """The places of the member that ``this.name``, the [left] side of the assignment [node], is; one of JavaScript is declared by that."""
@@ -1374,6 +1417,22 @@ def _names_in(pattern):
     if pattern.type in ("identifier", "shorthand_property_identifier_pattern"):
         return [pattern]
     return [name for child in pattern.named_children for name in _names_in(child)] if pattern.type in _PATTERNS else []
+
+
+def _given_in(left):
+    """The names and the members that the [left] side of an assignment, or of a loop, gives something: itself, or each in a pattern."""
+    found, todo = [], [left]
+    while todo:
+        node = todo.pop()
+        if node.type in _OF_ANOTHER or node.type in ("identifier", "shorthand_property_identifier_pattern"):
+            found.append(node)
+        elif node.type == "pair_pattern":
+            todo.append(node.child_by_field_name("value"))
+        elif node.type in ("assignment_pattern", "object_assignment_pattern"):
+            todo.append(node.child_by_field_name("left"))
+        elif node.type in ("object_pattern", "array_pattern", "rest_pattern"):
+            todo += node.named_children
+    return found
 
 
 def _bare_parent(node):

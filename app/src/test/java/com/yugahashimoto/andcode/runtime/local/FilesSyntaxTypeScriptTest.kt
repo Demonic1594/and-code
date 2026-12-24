@@ -484,6 +484,9 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
                 "Object.assign(session, { a: 1 }).save(1);",
                 "drafts[1].save(1);",
                 "for (const each of drafts) each.save(1);",
+                "Array.from([session]).find((x) => true)!.save(1);",
+                "[...drafts, new Draft()][0].save(1);",
+                "[new Draft()].concat(drafts)[1].save(1);",
             )
         write(
             APP,
@@ -494,13 +497,29 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
             "const drafts = [new Draft()];",
             "drafts.push(session);",
             *open.toTypedArray(),
-            "Math.max(1, 2).save(1);",
         )
         val reply = tool("files_rename_symbol", """{"symbol": "Session.save", "file": "$STORE", "line": 1, "new_name": "keep"}""")
         val asked = reply.lines().filter { it.startsWith("  $APP:") }.map { it.substringAfter(": ").substringBefore("  — ") }
         assertEquals(reply, open, asked)
         val listed = uses("Session.save", STORE, 1)[APP].orEmpty().map { it.substringBefore(":").toInt() }
         assertEquals((FIRST_OPEN until FIRST_OPEN + open.size).toList(), listed)
+    }
+
+    @Test
+    fun `what a script gives something else later is of no one class`() {
+        val classes = listOf("class Session { save(x) { return x; } }", "class Draft { save(x) { return x; } }")
+        val changes =
+            listOf(
+                "const held = { it: new Session() }; held.it = new Draft(); held.it.save(1);",
+                "const api = { get() { return new Session(); } }; api.get = () => new Draft(); api.get().save(1);",
+                "let one = new Session(); function given() { return one; } ({ one } = { one: new Draft() }); given().save(1);",
+                "let each = new Session(); function last() { return each; } for (each of [new Draft()]) last().save(1);",
+            )
+        write(LEGACY, *classes.toTypedArray(), *changes.toTypedArray(), "const kept = { it: new Session() }; kept.it.save(1);")
+        val listed = uses("Session.save", LEGACY, 1)[LEGACY].orEmpty().filterNot { DEFINITION in it }
+        assertEquals(listOf("3: may", "4: may", "5: may", "6: may"), listed.dropLast(1).map { it.substringBefore(" call") })
+        val reply = tool("files_rename_symbol", """{"symbol": "Session.save", "file": "$LEGACY", "line": 1, "new_name": "keep"}""")
+        assertTrue(reply, (FIRST_CHANGE until FIRST_CHANGE + changes.size).all { "  $LEGACY:$it: " in reply })
     }
 
     @Test
@@ -572,6 +591,7 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
         const val LEGACY = "src/legacy.js"
         const val DEFINITION = "[definition"
         const val FIRST_OPEN = 7
+        const val FIRST_CHANGE = 3
         const val REFERENCES = "files_find_references"
         val SOURCE = Regex("""src/\S+\.(?:tsx?|js)""")
         val WITHOUT_TREES = mapOf("ANDCODE_SYNTAX" to "off")

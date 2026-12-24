@@ -33,7 +33,7 @@ _SEVERAL = ("several",)  # beside values of which one is meant, and nothing says
 _MORE = ("more",)  # beside values that others may be added to: what a list is written with
 _CLOSED, _LIBRARY, _OPEN, _ONE_OF, _ADDED = "closed", "library", "open", "one of", "added"  # what is known of the members a type does not say itself
 # Names of the language whose functions give nothing that they were given: numbers, texts, lists, what waits.
-_GIVES_ITS_OWN = {"Array", "BigInt", "Boolean", "Date", "Math", "Number", "Promise", "RegExp", "String", "Symbol", "console", "parseFloat", "parseInt"}
+_GIVES_ITS_OWN = {"BigInt", "Boolean", "Date", "Math", "Number", "Promise", "RegExp", "String", "Symbol", "console", "parseFloat", "parseInt"}
 # Types of the language that stand for what they are given, and the one that waits for it.
 _SAME_AS = {"Partial", "Required", "Readonly", "NonNullable", "Pick", "Omit", "Awaited", "Extract", "Exclude", "NoInfer"}
 _WAITS = {"Promise", "PromiseLike"}
@@ -377,7 +377,8 @@ def _chained(path, typed, deep):
     rows = _row_of(path, at, names[0], "v")
     if not rows:
         # What a library makes of something may be what it was given, and what is on the page's own object may be put there by the project.
-        unknown = "" in names and names[0] not in _GIVES_ITS_OWN or names[0] in _GLOBAL_OBJECTS and len(names) > 1
+        a_list = names[0] == "Array" and names.count("") == 1  # what is taken out of it is of what the list was made of
+        unknown = "" in names and names[0] not in _GIVES_ITS_OWN and not a_list or names[0] in _GLOBAL_OBJECTS and len(names) > 1
         return [None] if unknown or names[0] in ("this", "super") or _read(path)["broken"] else [_OUTSIDE]
     targets = _of_the_space([target for row in rows for target in _targets(path, row)], "v")
     values = _named_by(targets, lambda target: _value_at(target, deep))
@@ -458,7 +459,8 @@ def _member_values(value, name, deep):
 def _of_a_list(value, name):
     """The method [name] of a list, as a function: what it gives, and that it calls what it is given with one of the list."""
     each = value[2]
-    gives = each if name in _ONE_OF_A_LIST else ("array", each) if name in _A_LIST_LIKE_IT else None
+    more = ("or", (each, _MORE)) if name == "concat" and each is not None else each
+    gives = each if name in _ONE_OF_A_LIST else ("array", more) if name in _A_LIST_LIKE_IT else None
     return "function", value[1], ("fn", gives, (("fn", None, (each,)),)), None
 
 
@@ -664,7 +666,7 @@ def _through(path, typed, name):
         rows, known = ([], _OPEN if value is None else _LIBRARY) if value is None or value == _OUTSIDE else _members(value, name)
         found.update(rows)
         more = known if more == _CLOSED or known == _OPEN else more
-    if _MORE in values and more != _OPEN:
+    if _MORE in values:
         return found, _ADDED if found else _OPEN
     return found, _ONE_OF if found and _SEVERAL in values else more
 
@@ -694,12 +696,6 @@ def is_settled(site):
     estimate of the line patterns."""
     said = _asked(_meaning, site)
     return said is not None and bool(said[0]) and said[1] == _CLOSED
-
-
-def is_estimated(site, level):
-    """Whether the [level] of the use [site] of a member rests on what nothing says the type of: a rename asks there as it does without a tree."""
-    said = _asked(_meaning, site)
-    return said is None or said[1] in (_OPEN, _ADDED) or not said[0] and level != 0
 
 
 def is_by_its_own_name(site):

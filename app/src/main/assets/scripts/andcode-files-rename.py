@@ -2722,9 +2722,9 @@ class _Rename:
             return said
         everyone = [*self.family.nodes, *self.rivals]
         level = {node: self.graph._tree_edge(hit, node, self.alone, everyone, everyone) for node in everyone}  # skipcq: PYL-W0212
-        if any(level[node] == EXACT for node in self.family.nodes):
-            return EXACT, ""
         others = [node for node in self.rivals if level[node] == EXACT]
+        if any(level[node] == EXACT for node in self.family.nodes):
+            return said if others else (EXACT, "")
         surely = others and all(level[node] == OTHER for node in self.family.nodes) and not any(map(self._is_of_an_interface, others))
         return (OTHER, "") if surely else said
 
@@ -3369,8 +3369,10 @@ class _Rename:
         hit = graph._tree_hit(file.path, file.model, file.reading, file.source, number, self.name, column)  # skipcq: PYL-W0212
         if hit is not None:
             site = dict(hit[0], at=column)
-            if self.kin == "js" and site["receiver"] is None and site["use"][3]:
-                site["receiver"] = "<expr>"  # ``all.get("a")!.save()``, or a chain of several lines
+            if self.kin == "js" and self.target.member and site["use"][3]:
+                # The text says what is asked, as it does without a tree; that only corrects what the text is sure of (_as_followed).
+                del site["use"]
+                site["receiver"] = site["receiver"] or "<expr>"  # ``all.get("a")!.save()``, or a chain of several lines
             return site, self._caller(file, number, hit[1])
         called = graph._CALL_AFTER.match(file.line(number), column + len(self.name))  # skipcq: PYL-W0212
         if file.reading["err"] and (called or file.misread(number, column)) or self.kin == "js" and self._is_no_declaration(file, number, column):
@@ -3454,8 +3456,6 @@ class _Rename:
         if said is None and () in ways | self._not_seen(file, ways, scope, site):
             said = self._called_like_its_class(file, site["receiver"])
             if said is None:
-                if self.kin == "js":
-                    site.pop("use", None)  # what the function gives may be of a class that has only the same methods: the text asks
                 site["receiver"] = "<expr>"  # another scope of the file may say what its own value of that name is, and not of this one
         elif said is not None and said[0] != UNSURE and held and self._may_hold_another(file, *held, said[0]):
             return UNSURE, "it may be given something else elsewhere"
@@ -3908,8 +3908,6 @@ class _Rename:
         if self.extension and (site["receiver"] or "").startswith("<new>:"):
             site = dict(site, receiver="<expr>")  # what is made there is a value like another
         edge = self.graph._tree_edge(site, node, self.alone, everyone, everyone)  # skipcq: PYL-W0212
-        if self.kin == "js" and node.scope and "use" in site and site["use"][3] and self.graph._server("SCRIPTS").is_estimated(site, edge):  # skipcq: PYL-W0212
-            edge = None
         if edge is None:
             edge = self.graph.assess(site, node, file.model, caller, self.root, self.alone)
         return edge or OTHER
