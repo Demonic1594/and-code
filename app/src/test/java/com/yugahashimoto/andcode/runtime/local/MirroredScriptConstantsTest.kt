@@ -1,5 +1,7 @@
 package com.yugahashimoto.andcode.runtime.local
 
+import com.yugahashimoto.andcode.feature.access.FilesAccessBridge
+import com.yugahashimoto.andcode.feature.access.NativeAccessPolicy
 import com.yugahashimoto.andcode.feature.androidcontrol.AdbAppDatabaseTools
 import com.yugahashimoto.andcode.feature.androidcontrol.AndroidControlBridge
 import com.yugahashimoto.andcode.feature.browser.AgentActivity
@@ -44,6 +46,18 @@ class MirroredScriptConstantsTest {
             rawValue("andcode-android-mcp.py", "DB_SNAPSHOT_ROOT"),
         )
         assertEquals("/workspace/${AndroidControlBridge.WORKSPACE_RELATIVE_PATH}/screenshots", AndroidControlBridge.SCREENSHOT_GUEST_DIR)
+    }
+
+    @Test
+    fun `the files server asks where the app answers, and knows AndCode's own folders`() {
+        val script = "andcode-files-access.py"
+        assertTrue(source(script).contains("bridge.bridge_dir(\"files\")"))
+        assertEquals("${AgentBridgeRoot.RELATIVE_ROOT}/files-bridge", FilesAccessBridge.BRIDGE_RELATIVE_PATH)
+        assertEquals(FilesAccessBridge.MAX_PATHS.toString(), constant(script, "MAX_PATHS"))
+        val waits = millis(script, "TIMEOUT_S")
+        assertTrue(FilesAccessBridge.REQUEST_EXPIRES_AFTER_MILLIS in (waits + 1)..(waits + 10_000))
+        assertEquals(NativeAccessPolicy.WORKSPACE, constant(script, "WORKSPACE"))
+        assertEquals(NativeAccessPolicy.OWN_FOLDERS, QUOTED.findAll(rawValue(script, "OWN")).map { it.groupValues[1] }.toList())
     }
 
     @Test
@@ -142,6 +156,7 @@ class MirroredScriptConstantsTest {
     private companion object {
         val STRING = Regex("""(["'])(.*)\1""")
         val PATH = Regex("""Path\((["'])(.*)\1\)""")
+        val QUOTED = Regex("""\"([^\"]*)\"""")
         val NUMBER = Regex("""\d[\d_]*(\.\d+)?""")
         val BRIDGE_DIR = Regex("""andcode_bridge\.bridge_dir\((["'])([a-z]+)\1\)""")
         const val BRIDGE_MODULE = "andcode_bridge.py"

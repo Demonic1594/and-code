@@ -2983,10 +2983,753 @@ class First {
 
     int run(Object given) {
         if (!(given instanceof Other sink)) {
-            try { return 0; } finally { given.hashCode(); }
+            return 0;
         }
         return sink.go(1);
     }
 }
+++++ lib/Log.java
+package lib;
+
+public class Log {
+    public int zzNew(int n) { return n; }
+}
+#### Kotlin: a parameter of a function that says what it gives by a function
+$ {"file": "lib/Core.kt", "symbol": "Session.save", "line": 4}
+---- lib/Core.kt
+package lib
+
+class Session {
+    fun save(x: Int) = x
+}
+
+class Draft {
+    fun save(x: Int) = x
+}
+
+open class HasSession {
+    val item = Session()
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+class App(private val item: Draft) {
+    fun run(item: Session): (Int) -> Int = { item.save(it) }
+
+    fun other() = item.save(1)
+}
+++++ lib/Core.kt
+package lib
+
+class Session {
+    fun zzNew(x: Int) = x
+}
+
+class Draft {
+    fun save(x: Int) = x
+}
+
+open class HasSession {
+    val item = Session()
+}
+++++ app/App.kt
+package app
+
+import lib.*
+
+class App(private val item: Draft) {
+    fun run(item: Session): (Int) -> Int = { item.zzNew(it) }
+
+    fun other() = item.save(1)
+}
+
+#### Kotlin: the comma between the types of a call
+$ {"file": "lib/Core.kt", "symbol": "Session.save", "line": 4}
+---- lib/Core.kt
+package lib
+
+class Session {
+    fun save(x: Int) = x
+}
+
+class Draft {
+    fun save(x: Int) = x
+}
+
+open class HasSession {
+    val item = Session()
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+class App(private val item: Draft) {
+    fun run(item: Session) = mapOf<String, Int>("a" to item.save(1))
+
+    fun other() = item.save(2)
+}
+++++ lib/Core.kt
+package lib
+
+class Session {
+    fun zzNew(x: Int) = x
+}
+
+class Draft {
+    fun save(x: Int) = x
+}
+
+open class HasSession {
+    val item = Session()
+}
+++++ app/App.kt
+package app
+
+import lib.*
+
+class App(private val item: Draft) {
+    fun run(item: Session) = mapOf<String, Int>("a" to item.zzNew(1))
+
+    fun other() = item.save(2)
+}
+
+#### Kotlin: a value of the class above comes before one of the class around
+$ {"file": "lib/Core.kt", "symbol": "Session.save", "line": 4}
+---- lib/Core.kt
+package lib
+
+class Session {
+    fun save(x: Int) = x
+}
+
+class Draft {
+    fun save(x: Int) = x
+}
+
+open class HasSession {
+    val item = Session()
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+class App(private val item: Draft) {
+    inner class Page : HasSession() {
+        fun run() = item.save(1)
+    }
+
+    fun other() = item.save(2)
+}
+++++ lib/Core.kt
+package lib
+
+class Session {
+    fun zzNew(x: Int) = x
+}
+
+class Draft {
+    fun save(x: Int) = x
+}
+
+open class HasSession {
+    val item = Session()
+}
+++++ app/App.kt
+package app
+
+import lib.*
+
+class App(private val item: Draft) {
+    inner class Page : HasSession() {
+        fun run() = item.zzNew(1)
+    }
+
+    fun other() = item.save(2)
+}
+
+#### Kotlin: a block on an object may have a value of the name
+$ {"file": "lib/Core.kt", "symbol": "Session.save", "line": 4}
+---- lib/Core.kt
+package lib
+
+class Session {
+    fun save(x: Int) = x
+}
+
+class Draft {
+    fun save(x: Int) = x
+}
+
+open class HasSession {
+    val item = Session()
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+class App(private val item: Draft) {
+    fun run(has: HasSession) = has.run { item.save(1) }
+
+    fun other() = item.save(2)
+}
 ???? asks about
-app/App.java:13
+app/App.kt:6
+
+#### Kotlin: a class that is made with a block alone
+$ {"file": "lib/Core.kt", "symbol": "Session.save", "line": 4}
+---- lib/Core.kt
+package lib
+
+class Session(private val on: (Int) -> Int) {
+    fun save(x: Int) = x
+}
+
+class Draft {
+    fun save(x: Int) = x
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+class App {
+    private val item = Session { it + 1 }
+
+    fun run() = item.save(1)
+}
+++++ lib/Core.kt
+package lib
+
+class Session(private val on: (Int) -> Int) {
+    fun zzNew(x: Int) = x
+}
+
+class Draft {
+    fun save(x: Int) = x
+}
+++++ app/App.kt
+package app
+
+import lib.*
+
+class App {
+    private val item = Session { it + 1 }
+
+    fun run() = item.zzNew(1)
+}
+
+#### Kotlin: what is only asked for something else has another class
+$ {"file": "lib/Core.kt", "symbol": "Session.save", "line": 6}
+---- lib/Core.kt
+package lib
+
+class Session(private val on: (Int) -> Int) {
+    fun draft() = Draft()
+
+    fun save(x: Int) = x
+}
+
+class Draft {
+    fun save(x: Int) = x
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+class App {
+    private val item = Session { it + 1 }.draft()
+
+    fun run() = item.save(1)
+}
+???? asks about
+app/App.kt:8
+
+#### Java: a value that is declared after the label of a case
+$ {"file": "lib/Session.java", "symbol": "Session.save", "line": 4}
+---- lib/Session.java
+package lib;
+
+public class Session {
+    public int save(int x) {
+        return x;
+    }
+}
+---- lib/Draft.java
+package lib;
+
+public class Draft {
+    public int save(int x) {
+        return x;
+    }
+}
+---- app/App.java
+package app;
+
+import lib.*;
+
+class App {
+    private final Draft item = new Draft();
+
+    int run(int n) {
+        switch (n) {
+            case 1:
+                Session item = new Session();
+                return item.save(1);
+            default:
+                return 0;
+        }
+    }
+
+    int other() {
+        return item.save(3);
+    }
+}
+++++ lib/Session.java
+package lib;
+
+public class Session {
+    public int zzNew(int x) {
+        return x;
+    }
+}
+++++ app/App.java
+package app;
+
+import lib.*;
+
+class App {
+    private final Draft item = new Draft();
+
+    int run(int n) {
+        switch (n) {
+            case 1:
+                Session item = new Session();
+                return item.zzNew(1);
+            default:
+                return 0;
+        }
+    }
+
+    int other() {
+        return item.save(3);
+    }
+}
+
+#### Java: an annotation with arguments before a value
+$ {"file": "lib/Session.java", "symbol": "Session.save", "line": 4}
+---- lib/Session.java
+package lib;
+
+public class Session {
+    public int save(int x) {
+        return x;
+    }
+}
+---- lib/Draft.java
+package lib;
+
+public class Draft {
+    public int save(int x) {
+        return x;
+    }
+}
+---- app/App.java
+package app;
+
+import lib.*;
+
+class App {
+    private final Draft item = new Draft();
+
+    int run() {
+        @SuppressWarnings({"a", "b"}) Session item = new Session();
+        return item.save(1);
+    }
+
+    int other(@Size(min = 1, max = 2) Session item) {
+        return item.save(2);
+    }
+
+    int last() {
+        return item.save(3);
+    }
+}
+++++ lib/Session.java
+package lib;
+
+public class Session {
+    public int zzNew(int x) {
+        return x;
+    }
+}
+++++ app/App.java
+package app;
+
+import lib.*;
+
+class App {
+    private final Draft item = new Draft();
+
+    int run() {
+        @SuppressWarnings({"a", "b"}) Session item = new Session();
+        return item.zzNew(1);
+    }
+
+    int other(@Size(min = 1, max = 2) Session item) {
+        return item.zzNew(2);
+    }
+
+    int last() {
+        return item.save(3);
+    }
+}
+
+#### Java: a pattern of a record, and its guard
+$ {"file": "lib/Session.java", "symbol": "Session.save", "line": 4}
+---- lib/Session.java
+package lib;
+
+public class Session {
+    public int save(int x) {
+        return x;
+    }
+}
+---- lib/Draft.java
+package lib;
+
+public class Draft {
+    public int save(int x) {
+        return x;
+    }
+}
+---- app/App.java
+package app;
+
+import lib.*;
+
+class App {
+    private final Draft item = new Draft();
+
+    int run(Object o) {
+        if (o instanceof Pair(Session item, int n)) {
+            return item.save(1);
+        }
+        return switch (o) {
+            case Session item when item.save(2) > 1 -> item.save(3);
+            default -> item.save(4);
+        };
+    }
+}
+++++ lib/Session.java
+package lib;
+
+public class Session {
+    public int zzNew(int x) {
+        return x;
+    }
+}
+++++ app/App.java
+package app;
+
+import lib.*;
+
+class App {
+    private final Draft item = new Draft();
+
+    int run(Object o) {
+        if (o instanceof Pair(Session item, int n)) {
+            return item.zzNew(1);
+        }
+        return switch (o) {
+            case Session item when item.zzNew(2) > 1 -> item.zzNew(3);
+            default -> item.save(4);
+        };
+    }
+}
+
+#### Java: a pattern that is denied holds for its own method alone
+$ {"file": "lib/Session.java", "symbol": "Session.save", "line": 4}
+---- lib/Session.java
+package lib;
+
+public class Session {
+    public int save(int x) {
+        return x;
+    }
+}
+---- lib/Draft.java
+package lib;
+
+public class Draft {
+    public int save(int x) {
+        return x;
+    }
+}
+---- app/App.java
+package app;
+
+import lib.*;
+
+class App {
+    private final Draft item = new Draft();
+
+    int run(Object o) {
+        if (!(o instanceof Session item)) {
+            return 0;
+        }
+        return item.save(1);
+    }
+
+    int other() {
+        return item.save(2);
+    }
+}
+++++ lib/Session.java
+package lib;
+
+public class Session {
+    public int zzNew(int x) {
+        return x;
+    }
+}
+++++ app/App.java
+package app;
+
+import lib.*;
+
+class App {
+    private final Draft item = new Draft();
+
+    int run(Object o) {
+        if (!(o instanceof Session item)) {
+            return 0;
+        }
+        return item.zzNew(1);
+    }
+
+    int other() {
+        return item.save(2);
+    }
+}
+
+#### Java: a field that a class of another file gives
+$ {"file": "lib/Session.java", "symbol": "Session.save", "line": 4}
+---- lib/Session.java
+package lib;
+
+public class Session {
+    public int save(int x) {
+        return x;
+    }
+}
+---- lib/Draft.java
+package lib;
+
+public class Draft {
+    public int save(int x) {
+        return x;
+    }
+}
+---- lib/HasSession.java
+package lib;
+
+public class HasSession {
+    protected Session item = new Session();
+}
+---- app/App.java
+package app;
+
+import lib.*;
+
+class App {
+    private final Draft item = new Draft();
+
+    class Page extends HasSession {
+        int run() {
+            return item.save(1) + this.item.save(2);
+        }
+    }
+
+    int other() {
+        return item.save(3);
+    }
+}
+++++ lib/Session.java
+package lib;
+
+public class Session {
+    public int zzNew(int x) {
+        return x;
+    }
+}
+++++ app/App.java
+package app;
+
+import lib.*;
+
+class App {
+    private final Draft item = new Draft();
+
+    class Page extends HasSession {
+        int run() {
+            return item.zzNew(1) + this.item.zzNew(2);
+        }
+    }
+
+    int other() {
+        return item.save(3);
+    }
+}
+#### Kotlin: the code asks of which class a value is
+$ {"file": "lib/Core.kt", "symbol": "Session.save", "line": 4}
+---- lib/Core.kt
+package lib
+
+class Session {
+    fun save(x: Int) = x
+}
+
+class Draft {
+    fun save(x: Int) = x
+}
+
+open class HasSession {
+    val item = Session()
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+class App(private val item: Any) {
+    fun run() = if (item is Session) item.save(1) else 0
+}
+???? asks about
+app/App.kt:6
+
+#### Kotlin: the code asks of which class a value is, for several answers
+$ {"file": "lib/Core.kt", "symbol": "Session.save", "line": 4}
+---- lib/Core.kt
+package lib
+
+class Session {
+    fun save(x: Int) = x
+}
+
+class Draft {
+    fun save(x: Int) = x
+}
+
+open class HasSession {
+    val item = Session()
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+fun run(item: Any) = when (item) {
+    is Session -> item.save(1)
+    is Draft -> item.save(2)
+    else -> 0
+}
+???? asks about
+app/App.kt:6
+app/App.kt:7
+
+#### Kotlin: what an extension is for may have a value of the name
+$ {"file": "lib/Core.kt", "symbol": "Session.save", "line": 4}
+---- lib/Core.kt
+package lib
+
+class Session {
+    fun save(x: Int) = x
+}
+
+class Draft {
+    fun save(x: Int) = x
+}
+
+open class HasSession {
+    val item = Session()
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+class App(private val item: Draft) {
+    fun HasSession.run() = item.save(1)
+
+    fun String.run() = item.save(2)
+}
+???? asks about
+app/App.kt:6
+#### Kotlin: a property of an extension, and one of what a type is bound to
+$ {"file": "lib/Core.kt", "symbol": "Session.save", "line": 4}
+---- lib/Core.kt
+package lib
+
+class Session {
+    fun save(x: Int) = x
+}
+
+class Draft {
+    fun save(x: Int) = x
+}
+
+open class HasSession {
+    val item = Session()
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+val item = Draft()
+
+val HasSession.size: Int
+    get() = item.save(1)
+
+fun <T : HasSession> T.run(): Int =
+    item.save(2)
+
+fun other() = item.save(3)
+???? asks about
+app/App.kt:8
+app/App.kt:11
+
+#### Kotlin: a function kept in a value that runs on something else
+$ {"file": "lib/Core.kt", "symbol": "Session.save", "line": 4}
+---- lib/Core.kt
+package lib
+
+class Session {
+    fun save(x: Int) = x
+}
+
+class Draft {
+    fun save(x: Int) = x
+}
+
+open class HasSession {
+    val item = Session()
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+val item = Draft()
+
+val run: HasSession.() -> Int = { item.save(1) }
+
+val other: String.() -> Int = { item.save(2) }
+???? asks about
+app/App.kt:7

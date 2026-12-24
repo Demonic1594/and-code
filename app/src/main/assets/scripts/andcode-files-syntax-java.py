@@ -418,7 +418,7 @@ def _local(source, node):
     """
     (name, type, first byte, last byte) of the value the identifier [node] declares in a method, and where it is in scope;
     None where it declares none. A parameter lives in its method, a caught value in its clause, a loop's variable in what
-    is repeated, a resource in what is tried, one of a pattern (``x instanceof Foo foo``) as _matched_until says, and any
+    is repeated, a resource in what is tried, one of a pattern (``x instanceof Foo foo``) as _in_scope says, and any
     other to the end of its block.
     """
     declares = _LOCALS.get(node.parent.type)
@@ -479,40 +479,62 @@ def _matched(source, node, parent, name):
         written = _written_type(source, parent.child_by_field_name("right")) if _is(parent, "name", node) else None
     else:
         written = _type_of(source, parent) if parent.named_children[-1] == node and len(parent.named_children) > 1 else None
-    return (name, written, node.start_byte, _matched_until(parent)) if written is not None else None
+    return (name, written, node.start_byte, node.end_byte) if written is not None else None
 
 
-def _matched_until(node):
-    """The last byte up to which the value that the pattern [node] declares is in scope, where the pattern is what a condition asks
-    for: of the branch that is taken then, the case, or the statement."""
-    while node.parent is not None and node.parent.type not in _BLOCKS | {"if_statement", "while_statement", "switch_block_statement_group"}:
-        node = node.parent
-    outer = node.parent
-    if outer is None:
-        return node.end_byte
-    if outer.type in ("if_statement", "while_statement"):
-        return (outer.child_by_field_name("consequence") or outer.child_by_field_name("body") or node).end_byte
-    return outer.end_byte if outer.type in ("switch_rule", "switch_block_statement_group") else node.end_byte
-
-
-def _matched_after(source, node):
-    """The rows as _local gives them, one more for the name [node] of a pattern that a condition asks not to match: that value is in
-    scope behind the statement where its branch leaves (``if (!(x instanceof Foo foo)) return;``), of a type that is not told
-    where that is not looked into."""
-    row, at, denied = _local(source, node), node.parent, False
+def _locals(source, node):
+    """The rows as _local gives them for the identifier [node]: one, but for the value of a pattern, one for each part that has it in
+    scope, of no type where that is not certain."""
+    row = _local(source, node)
     if row is None or _LOCALS[node.parent.type] is not _matched:
         return [row] if row is not None else []
-    while at.parent is not None and at.parent.type in ("unary_expression", "binary_expression", "parenthesized_expression", "record_pattern",
-                                                       "record_pattern_body", "record_pattern_component", "pattern", "instanceof_expression"):
-        at = at.parent
-        denied = denied != (at.type == "unary_expression")
+    return [(row[0], row[1] if certain else "", max(low, row[2]), high) for low, high, certain in _in_scope(node.parent)]
+
+
+# What a pattern may stand in, up to the condition that it is a part of.
+_IN_A_PATTERN = {"parenthesized_expression", "record_pattern", "record_pattern_body", "record_pattern_component", "pattern", "type_pattern",
+                 "instanceof_expression", "switch_label"}
+
+
+def _in_scope(node):
+    """[(first byte, last byte, whether that is certain), ...] of what has the value that the pattern [node] declares in scope: what is
+    only reached where it matched, by the operators and the statement around it."""
+    at, denied = node, False
+    while at.parent is not None:
+        outer = at.parent
+        if outer.type == "unary_expression":
+            denied = denied != (outer.children[0].type == "!")
+        elif outer.type == "binary_expression":
+            if outer.child_by_field_name("operator").type != ("||" if denied else "&&"):
+                break
+        elif outer.type not in _IN_A_PATTERN:
+            break
+        at = outer
+    return [(node.start_byte, at.end_byte, True), *_beyond(at, denied)]
+
+
+def _beyond(at, denied):
+    """As _in_scope, for what follows the condition [at], where the pattern matched if that holds, or if it does not where it is [denied]."""
     outer = at.parent
-    if not denied or outer is None or outer.type not in ("if_statement", "while_statement"):
-        return [row]
-    branch = outer.child_by_field_name("consequence") or outer.child_by_field_name("body")
-    leaves = True if outer.type == "while_statement" else _leaves(branch)
-    behind = [(row[0], row[1] if leaves else "", branch.end_byte, _block_end(outer))] if leaves is not False else []
-    return [(*row[:3], branch.start_byte - 1), *behind]
+    kind = outer.type if outer is not None else ""
+    if kind in ("switch_rule", "switch_block_statement_group"):
+        return [(at.end_byte, outer.end_byte, True)]
+    if kind not in ("if_statement", "while_statement", "ternary_expression", "for_statement") or outer.child_by_field_name("condition") != at:
+        return []
+    if kind == "for_statement":
+        return [] if denied else [(at.end_byte, outer.end_byte, True)]
+    then, other = outer.child_by_field_name("consequence") or outer.child_by_field_name("body"), outer.child_by_field_name("alternative")
+    return _branches(outer, *((other, then) if denied else (then, other)), denied)
+
+
+def _branches(outer, taken, passed, denied):
+    """As _beyond, for the statement or the choice [outer], which goes on in the branch [taken] where the pattern matched, and in the
+    one that is [passed] elsewhere: what follows a statement has the value only where that one leaves."""
+    rows = [(taken.start_byte, taken.end_byte, True)] if taken is not None else []
+    if outer.type == "ternary_expression" or outer.type == "while_statement" and not denied:
+        return rows
+    leaves = True if outer.type == "while_statement" else _leaves(passed) if passed is not None else False
+    return rows if leaves is False else [*rows, (outer.end_byte, _block_end(outer), leaves is True)]
 
 
 def _leaves(node):
@@ -576,7 +598,7 @@ def reading(source, declared, captured, broken):
             own.append("\t".join(map(str, hidden)))
             bounds += _bound(source, node, hidden)
             continue
-        rows = _matched_after(source, node)
+        rows = _locals(source, node)
         locals_ += rows
         constants += _constant(source, node)
         use = _use(source, node) if not rows and at not in named and node.parent.type != "enum_constant" else None

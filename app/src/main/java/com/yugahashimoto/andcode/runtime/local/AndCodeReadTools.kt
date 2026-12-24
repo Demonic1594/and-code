@@ -11,9 +11,9 @@ package com.yugahashimoto.andcode.runtime.local
  * prompt the built-in tool never shows. [ClaudePermissionMode] pre-approves these where commands
  * already run without asking ([ClaudePermissionMode.ACCEPT_EDITS]) and, apart from
  * [LANGUAGE_SERVER_TOOLS], in Plan; [ToolClassRules.Kind.READING] lets the user allow them with
- * Claude Code's own reading tools. Unlike Read, which asks before a file outside the project, they
- * take any path, so in Plan one can read such a file unasked: it reaches only the model, as anything
- * Accept edits' Bash reads does, and nothing pre-approved in Plan sends it anywhere else.
+ * Claude Code's own reading tools. As Read does, they ask before a file outside the project, in every
+ * mode: outside it and `/workspace` the user's native tool access rules decide, or an approval card
+ * ([com.yugahashimoto.andcode.feature.access.FilesAccessBridge]).
  * files_structural_search runs ast-grep with a config of the server's own, never a project's, whose
  * custom languages would load native libraries; symbol reads start ctags with `--options=NONE`, so no
  * `.ctags.d` or `ctags.d` of the project's applies; and run_environment asks each program its version in

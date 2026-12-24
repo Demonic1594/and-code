@@ -86,6 +86,30 @@ class FilesSyntaxJavaMembersScriptTest : FilesJavaProject() {
     }
 
     @Test
+    fun `the value of a pattern is there only where the condition held`() {
+        write(BASE, DEMO, A_BASE, "    int run() { return 1; }", "}")
+        write("src/demo/Next.java", DEMO, "class Next {", "    int run() { return 2; }", "}")
+        val fields =
+            listOf(
+                "any instanceof Next it ? 0 : it.run()",
+                "!(any instanceof Next it) ? it.run() : 0",
+                "any instanceof Next it || it.run() > 0 ? 1 : 0",
+                "Math.max(any instanceof Next it ? 1 : 0, it.run())",
+            )
+        val values =
+            listOf(
+                "any instanceof Next it ? it.run() : 0",
+                "!(any instanceof Next it) ? 0 : it.run()",
+                "any instanceof Next it && it.run() > 0 ? 1 : 0",
+                "!(any instanceof Next it) || it.run() > 0 ? 1 : 0",
+            )
+        val methods = (fields + values).mapIndexed { at, value -> "    int m$at(Object any) { return $value; }" }
+        write(USER, (listOf(DEMO, THE_USER, "    Base it;") + methods + "}").joinToString("\n"))
+        assertEquals((0..3).map { "${it + 4} exact: User.m$it" }, callers(BASE_RUN))
+        assertEquals((4..7).map { "${it + 4} exact: User.m$it" }, callers(NEXT_RUN))
+    }
+
+    @Test
     fun `a static import may name a class that only inherits the method`() {
         write("src/far/Top.java", FAR, "public class Top {", "    public static void run() {}", "}")
         write("src/far/Low.java", FAR, "public class Low extends Top {}")

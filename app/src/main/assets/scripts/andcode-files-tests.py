@@ -128,16 +128,18 @@ def _project_top(root):
     """How far up from [root], the folder asked about, its runners are looked for: to the top of its git work tree, or
     outside git to the current folder. A Gradle module's settings and wrapper lie above it, and a package's node_modules."""
     here = Path.cwd()
-    return _up_to(root, Path(root.anchor), (".git",)) or (here if here in root.parents else root)
+    top = _up_to(root, Path(root.anchor), (".git",)) or (here if here in root.parents else root)
+    return top if S.ACCESS.readable(top) else root
 
 
 def _is_test(path, root):
     return bool(TEST_PATH.search(S._rel(path, root).replace(os.sep, "/")))
 
 
+# Each way git is asked for what changed; the complexity predates the reads outside the project being asked about. skipcq: PY-R1000
 def _changed(root, base):
     """Files changed against [base] in [root]'s git work tree, untracked ones included; deleted ones left out."""
-    top = S._git_root(root)
+    top = S._asked_git_root(root)  # skipcq: PYL-W0212
     if top is None:
         raise S.ToolError(f"{S._show(root)} is not inside a git work tree; pass scope: \"all\" or files")
     if ".." in base:

@@ -2464,10 +2464,11 @@
     <string name="deny_always">Sempre rejeitar</string>
     <string name="native_access_tool_install_apk">Instalar um APK</string>
     <string name="native_access_tool_watch_file">Monitorar um arquivo em busca de alterações</string>
+    <string name="native_access_tool_read_files">Ler e pesquisar arquivos</string>
     <string name="native_access_tool_any">Qualquer ferramenta do AndCode</string>
     <string name="native_access_card_always_scope">As opções “Sempre permitir” e “Sempre rejeitar” se aplicam a: %1$s</string>
     <string name="native_access_title">Acesso a ferramentas nativas</string>
-    <string name="native_access_caption">Essas regras determinam quais caminhos fora da pasta /workspace as ferramentas próprias do AndCode (instalação de APK, monitoramento de arquivos) podem acessar. Quando nenhuma regra abrange um caminho, o chat solicita sua confirmação. Uma regra de “Negar” tem prioridade sobre uma regra de “Permitir”. As pastas próprias do AndCode nunca são acessíveis.</string>
+    <string name="native_access_caption">Essas regras determinam quais caminhos fora da pasta /workspace as ferramentas próprias do AndCode (leitura e pesquisa de arquivos, instalação de APK, monitoramento de arquivos) podem acessar. Quando nenhuma regra abrange um caminho, o chat solicita sua confirmação. Uma regra de “Negar” tem prioridade sobre uma regra de “Permitir”. As pastas próprias do AndCode nunca são acessíveis.</string>
     <string name="native_access_denied">Negado</string>
     <string name="native_access_allowed">Permitido</string>
     <string name="native_access_empty">Ainda não há regras. Responda a uma solicitação de aprovação com “Sempre permitir” ou “Sempre rejeitar”, ou adicione uma regra acima.</string>
