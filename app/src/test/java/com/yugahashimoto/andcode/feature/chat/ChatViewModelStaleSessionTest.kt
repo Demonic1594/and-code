@@ -423,6 +423,70 @@ class ChatViewModelStaleSessionTest {
             assertEquals(listOf("Chat"), state.messages.map { it.text })
         }
 
+    @Test
+    fun `a prompt replaced while it waited leaves the next one's turn running`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            backend.messagesBySession["s1"] = listOf(assistantMessage("s1", "a1", "Chat", contextTokens = 5_000L))
+            val first = CompletableDeferred<Unit>().also { backend.sendGates["first"] = it }
+            backend.sendGates["second"] = CompletableDeferred()
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+            viewModel.openSession("s1", "Chat")
+            advanceUntilIdle()
+
+            viewModel.sendMessage("first")
+            runCurrent()
+            viewModel.sendMessage("second")
+            runCurrent()
+            first.completeExceptionally(PromptStoppedException())
+            runCurrent()
+
+            val state = viewModel.uiState.value
+            assertEquals("first", state.editDraft)
+            assertEquals(true, state.isRunning)
+            assertEquals(listOf("Chat", "second"), state.messages.map { it.text })
+            viewModel.release()
+        }
+
+    @Test
+    fun `a command stopped before it went out comes back to the composer without an error`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend().apply { sendFailure = PromptStoppedException() }
+            backend.messagesBySession["s1"] = listOf(assistantMessage("s1", "a1", "Chat", contextTokens = 5_000L))
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+            viewModel.openSession("s1", "Chat")
+            advanceUntilIdle()
+
+            viewModel.sendSlashCommand("review", "main")
+            advanceUntilIdle()
+
+            val state = viewModel.uiState.value
+            assertEquals("/review main", state.editDraft)
+            assertEquals(null, state.error)
+            assertEquals(false, state.isRunning)
+        }
+
+    @Test
+    fun `a compaction stopped before it began does not let the prompt out`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend().apply { summarizeFailure = PromptStoppedException() }
+            backend.messagesBySession["s1"] = listOf(assistantMessage("s1", "a1", "Long chat", contextTokens = 5_000L))
+            backend.reportedUsage["s1"] = ContextUsage(usedTokens = 95_000L, windowTokens = 100_000L)
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+            viewModel.openSession("s1", "Long")
+            advanceUntilIdle()
+
+            viewModel.sendMessage("hold this")
+            advanceUntilIdle()
+
+            assertEquals(listOf("summarize:s1::"), backend.operations)
+            assertEquals("hold this", viewModel.uiState.value.editDraft)
+            assertEquals(null, viewModel.uiState.value.error)
+        }
+
     private class FakeDrafts : DraftStore {
         private val saved = mutableMapOf<String, Draft>()
 
@@ -460,6 +524,8 @@ class ChatViewModelStaleSessionTest {
         val operations = mutableListOf<String>()
         var summarizeGate: CompletableDeferred<Unit>? = null
         var sendFailure: Exception? = null
+        var summarizeFailure: Exception? = null
+        val sendGates = mutableMapOf<String, CompletableDeferred<Unit>>()
 
         override suspend fun contextUsage(sessionId: String): ContextUsage? = reportedUsage[sessionId]
 
@@ -470,6 +536,7 @@ class ChatViewModelStaleSessionTest {
         ): Boolean {
             operations += "summarize:$sessionId:$providerId:$modelId"
             summarizeGate?.await()
+            summarizeFailure?.let { throw it }
             return true
         }
 
@@ -512,6 +579,15 @@ class ChatViewModelStaleSessionTest {
             request: PromptRequest,
         ) {
             operations += "send:$sessionId:${request.text}"
+            sendGates[request.text]?.await()
+            sendFailure?.let { throw it }
+        }
+
+        override suspend fun executeCommand(
+            sessionId: String,
+            command: String,
+            arguments: String,
+        ) {
             sendFailure?.let { throw it }
         }
 

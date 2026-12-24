@@ -1805,6 +1805,7 @@ class ChatViewModel(
         bubble: ChatMessage,
         text: String,
         held: QueuedPrompt?,
+        runGenerationAtSend: Long,
     ) {
         undelivered.forget(bubble.id)
         if (_uiState.value.sessionId != sessionId) {
@@ -1812,11 +1813,13 @@ class ChatViewModel(
             return
         }
         returnToComposer(text)
+        // Stopped by the prompt sent after it: that one's turn is running, or waiting to.
+        val replaced = !sentTurn.isLatest(runGenerationAtSend)
         _uiState.update {
             it.copy(
                 messages = it.messages.filterNot { message -> message.id == bubble.id },
-                isRunning = false,
-                isThinking = false,
+                isRunning = replaced && it.isRunning,
+                isThinking = replaced && it.isThinking,
                 // Its own attachments are still in the composer; a held prompt's never were.
                 attachments = it.attachments + held?.attachments.orEmpty(),
                 imagePreviews = it.imagePreviews + held?.imagePreviews.orEmpty(),
@@ -2070,6 +2073,8 @@ class ChatViewModel(
         val sourceLabelSnapshot = continuationSourceLabel
         val continuationEpochSnapshot = continuationEpoch
         val handoffContextSnapshot = takePendingHandoffContext()
+        // What a stop before the prompt went out gives back: the user's own words, without the path notes.
+        val returnedText = if (held == null) normalized else outgoingText
         launchTurn {
             // Captured once the target session is known so onFailure below can tell whether the
             // failure still concerns the chat currently on screen.
@@ -2099,7 +2104,7 @@ class ChatViewModel(
                 if (existingSessionId != null && promptCompaction.isDue(compactFirst)) {
                     if (!promptCompaction.compact(currentBackend, targetSessionId, providerAtSend, modelAtSend)) {
                         if (_uiState.value.chatGeneration == draftGeneration) restorePendingHandoffContext(handoffContextSnapshot)
-                        returnStoppedPrompt(targetSessionId, userMessage, if (held == null) normalized else outgoingText, held)
+                        returnStoppedPrompt(targetSessionId, userMessage, returnedText, held, runGenerationAtSend)
                         return@runCatching
                     }
                     contextUsage.refresh(targetSessionId)
@@ -2150,7 +2155,7 @@ class ChatViewModel(
                     restorePendingHandoffContext(handoffContextSnapshot)
                 }
                 if (error is PromptStoppedException) {
-                    capturedSessionId?.let { returnStoppedPrompt(it, userMessage, if (held == null) normalized else outgoingText, held) }
+                    capturedSessionId?.let { returnStoppedPrompt(it, userMessage, returnedText, held, runGenerationAtSend) }
                     return@onFailure
                 }
                 sentTurn.failSend(error, capturedSessionId, draftGeneration)
@@ -2378,7 +2383,7 @@ class ChatViewModel(
                     }.onFailure { error ->
                         if (error is CancellationException && !currentCoroutineContext().isActive) throw error
                         if (error is PromptStoppedException) {
-                            returnStoppedPrompt(targetSessionId, userMessage, "/$command $arguments".trim(), held = null)
+                            returnStoppedPrompt(targetSessionId, userMessage, "/$command $arguments".trim(), null, runGenerationAtSend)
                         } else {
                             reportError(error)
                         }

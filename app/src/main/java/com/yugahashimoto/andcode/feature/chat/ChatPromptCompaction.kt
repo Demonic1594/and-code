@@ -92,8 +92,11 @@ internal class ChatPromptCompaction(
         compacting += sessionId
         return try {
             runCatching { currentBackend.summarizeSession(sessionId, providerId.orEmpty(), modelId.orEmpty()) }
-                .onFailure { if (it is CancellationException && it !is PromptStoppedException) throw it }
+                .onFailure { if (it is CancellationException) throw it }
             sessionId !in stopped
+        } catch (_: PromptStoppedException) {
+            // Stopped before it began, perhaps from a notification or the inbox, which do not call [onStop].
+            false
         } finally {
             compacting -= sessionId
             stopped -= sessionId

@@ -69,6 +69,9 @@ internal class ChatSentTurn(
         return runGeneration
     }
 
+    /** Whether the turn [startTurn] returned [generation] for is still the last one sent. */
+    fun isLatest(generation: Long): Boolean = runGeneration == generation
+
     /**
      * Shows the title the runtime gave the session once the prompt has gone out: OpenCode names a
      * new chat from its first prompt.
@@ -117,7 +120,7 @@ internal class ChatSentTurn(
         // idle handler starts the next turn on the same session synchronously, and
         // without the generation check this poller would wake into THAT turn, see turn
         // 1's completed reply pass `turnFinished`, and settle the new run mid-flight.
-        fun stillOwnsRun() = runGeneration == runGenerationAtSend
+        fun stillOwnsRun() = isLatest(runGenerationAtSend)
         val trustsIdleEvents =
             (currentBackend as? RuntimeTarget)?.capabilities?.reliableIdleEvents == true
         val pollFinished =
