@@ -142,7 +142,7 @@ _CTOR_CHAIN = re.compile(r"(?<![\w$.])(?:new\s+)?([A-Z][\w$]*)\s*(?:<[^<>()]*>)?
 # `this._store.` and `self._store.`: a field of the class the call is in, which no local can hide.
 _OWN_FIELD = re.compile(r"\b(?:this|self)\s*(?:\.|->)\s*#?\s*$")
 _IMPORT_LINE = re.compile(
-    r"^\s*(?:import\b|package\b|from\s+\S+\s+import\b|using\b|#\s*include\b|export\s+(?:\*|\{[^}]*\})\s+from\b|use\b)"
+    r"^\s*(?:(?:import|using|use)\b(?!\s*\()|package\b|from\s+\S+\s+import\b|#\s*include\b|export\s+(?:\*|\{[^}]*\})\s+from\b)"
     r"|\brequire\s*\(\s*['\"]"
 )
 _STRINGS_IN_LINE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`(?:\\.|[^`\\])*`')
