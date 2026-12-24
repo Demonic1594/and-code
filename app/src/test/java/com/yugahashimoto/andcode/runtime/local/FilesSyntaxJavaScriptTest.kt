@@ -55,7 +55,7 @@ class FilesSyntaxJavaScriptTest : FilesScriptProject() {
                 "    method run  [12-12]",
                 "  method make  [15-15]",
                 "  class Mode  [16-16]",
-                "    method steps  [16-16]",
+                "      method steps  [16-16]",
                 "    method steps  [16-16]",
                 "  interface Sink  [17-17]",
                 "    property MOST  [17-17]",

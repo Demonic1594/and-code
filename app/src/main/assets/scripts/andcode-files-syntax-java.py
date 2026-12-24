@@ -77,15 +77,17 @@ def _declared(source, declared):
     symbols; the first bytes of the identifiers that name one; and the body of each anonymous class.
     """
     symbols, groups, named, anonymous = [], [], set(), []
-    open_by = []  # [last byte, scope inside] of each declaration still open
+    open_by = []  # [last byte, scope inside, whether a method is the innermost one that has a name] of each declaration still open
     for start, end, node, definition, _ in declared:
         while open_by and open_by[-1][0] <= start:
             open_by.pop()
-        scope = open_by[-1][1] if open_by else ""
+        _, scope, in_method = open_by[-1] if open_by else (0, "", False)
         if not definition:
             if node.type == "class_body":
                 anonymous.append(node)
-            open_by.append([end, scope])
+                if not in_method:
+                    scope = f"{scope}.{_made_for(source, node)}"
+            open_by.append([end, scope, in_method])
             continue
         names = [(SYNTAX.node_text(source, name), name.start_point.row + 1) for name in _name_nodes(node)]
         if not names:
@@ -96,8 +98,18 @@ def _declared(source, declared):
         groups.append((node, kind, names))
         named.update(name.start_byte for name in _name_nodes(node))
         if kind != "property":
-            open_by.append([end, f"{scope}.{names[0][0]}" if scope else names[0][0]])
+            open_by.append([end, f"{scope}.{names[0][0]}" if scope else names[0][0], kind == "method"])
     return symbols, groups, named, anonymous
+
+
+def _made_for(source, body):
+    """What the methods of an anonymous class with the [body] that stands in no method are told from those of the class around
+    by: the field or the constant that holds it, or else the type it is made of."""
+    at = body.parent
+    while at is not None and at.type not in ("variable_declarator", "enum_constant", "block", "constructor_body", "class_body"):
+        at = at.parent
+    named = at.child_by_field_name("name") if at is not None else None
+    return SYNTAX.node_text(source, named) if named is not None else _made_with_a_body(source, body).rpartition(".")[2]
 
 
 def definitions(source, declared):
@@ -204,7 +216,7 @@ def _details(source, node, name, kind):
 
 def _chain(source, node):
     """What stands before the dot of a use whose base is the expression [node], as unpacked of andcode-files-syntax.py reads
-    it: names, ``this`` (``this@Outer``), ``super``, nothing after a name that is called, ``?`` for what no declaration tells."""
+    it: names, ``this`` (``this@Outer``), ``super`` (``super@Outer``), nothing after a name that is called, ``?`` for what no declaration tells."""
     steps = []
     while node is not None:
         found, node = _step(source, node)
@@ -219,13 +231,15 @@ def _step(source, node):
         return _field_step(source, node)
     if kind == "method_invocation":
         named = ["", SYNTAX.node_text(source, node.child_by_field_name("name"))]
-        return ([*named, "super"], None) if _through_super(node) else (named, node.child_by_field_name("object"))
+        return ([*named, _super_of(source, node)], None) if _through_super(node) else (named, node.child_by_field_name("object"))
     if kind in _WRAPPERS and node.named_children:
         return [], node.named_children[0]
     if kind in ("identifier", "type_identifier", "this", "super"):
         return [SYNTAX.node_text(source, node)], None
     if kind in ("scoped_type_identifier", "generic_type"):
-        return _written_type(source, node).split(".")[::-1], None
+        names = _written_type(source, node).split(".")
+        # The grammar reads the `Outer.super` of `Outer.super::m` as a type of that name.
+        return (["super@" + names[-2]] if names[-1] == "super" and len(names) > 1 else names[::-1]), None
     if kind in _MADE and not any(child.type == "class_body" for child in node.children):
         # `((Foo) x)`, `"text"` and `Foo.class` are typed as `new Foo()` is.
         return ["", *(_MADE[kind] or _written_type(source, node.child_by_field_name("type"))).split(".")[::-1]], None
@@ -238,12 +252,18 @@ def _field_step(source, node):
     if field.type == "this":
         return ["this@" + SYNTAX.node_text(source, before).rpartition(".")[2]], None
     named = SYNTAX.node_text(source, field)
-    return ([named, "super"], None) if _through_super(node) else ([named], before)
+    return ([named, _super_of(source, node)], None) if _through_super(node) else ([named], before)
 
 
 def _through_super(node):
     """Whether what is called or read in [node] is asked of ``Outer.super``."""
     return any(child.type == "super" for child in node.children[1:])
+
+
+def _super_of(source, node):
+    """``super`` as a chain has it, for what is asked of it in [node]: with the last name of what stands before it, ``Outer.super``."""
+    before = node.child_by_field_name("object")
+    return "super" if before is None or before.type == "super" else "super@" + SYNTAX.node_text(source, before).rpartition(".")[2]
 
 
 def _type_use(source, node):
@@ -280,7 +300,7 @@ def _last_name(node):
 def _call_use(source, node, parent):
     """What stands before the dot of the method_invocation [parent] that calls [node]: None where nothing does."""
     if any(child.type == "super" for child in parent.children if child.end_byte <= node.start_byte):
-        return "super"
+        return _super_of(source, parent)
     before = parent.child_by_field_name("object")
     return _chain(source, before) if before is not None else None
 
@@ -292,7 +312,7 @@ def _use(source, node):
     type made, "m" a member called, "r" a member read, "f" a method reference, "v" a value, or a type before its member.
     """
     if node.type == "type_identifier":
-        return None if SYNTAX.node_text(source, node) == "var" else _type_use(source, node)
+        return None if SYNTAX.node_text(source, node) in ("var", "super") else _type_use(source, node)
     parent, name = node.parent, SYNTAX.node_text(source, node)
     kind = parent.type
     told = _member_use(source, node, parent, name)
@@ -316,7 +336,7 @@ def _member_use(source, node, parent, name):
         before = _call_use(source, node, parent)
         return (name, "c", "") if before is None else (name, "m", before)
     if kind == "field_access" and _is(parent, "field", node):
-        return name, "r", "super" if _through_super(parent) else _chain(source, parent.child_by_field_name("object"))
+        return name, "r", _super_of(source, parent) if _through_super(parent) else _chain(source, parent.child_by_field_name("object"))
     if kind == "method_reference":
         first, last = parent.children[0], parent.children[-1]
         if last.type == "new" and first == node:
@@ -324,6 +344,34 @@ def _member_use(source, node, parent, name):
         if last == node:
             return name, "f", _chain(source, first)
     return None
+
+
+# What a plain argument is, as far as it tells the overloads apart that take a text, a number or a truth value.
+_PLAIN = {"string_literal": "text", "character_literal": "letter", "true": "truth", "false": "truth", "decimal_integer_literal": "number",
+          "hex_integer_literal": "number", "octal_integer_literal": "number", "binary_integer_literal": "number",
+          "decimal_floating_point_literal": "number", "hex_floating_point_literal": "number"}
+
+
+_PLAIN_TYPES = {"String": "text", "char": "letter", "boolean": "truth", **dict.fromkeys(("byte", "short", "int", "long", "float", "double"), "number")}
+
+
+def _given(source, node, locals_):
+    """What the call that names [node] gives, a word of _PLAIN or "?" for each argument, joined by commas; None for any other
+    use. Of the values declared in a method, [locals_] has those before the call."""
+    call = node.parent
+    held = call.child_by_field_name("arguments") if call.type == "method_invocation" and _is(call, "name", node) else None
+    if held is None:
+        return None
+    return ",".join(_plainly(source, each, locals_) for each in held.named_children if not each.type.endswith("comment"))
+
+
+def _plainly(source, node, locals_):
+    """The word of _PLAIN for the argument [node]: one written out, or a parameter or a local that is declared as such; else "?"."""
+    if node.type != "identifier":
+        return _PLAIN.get(node.type, "?")
+    name, at = SYNTAX.node_text(source, node), node.start_byte
+    written = next((typed for each, typed, low, high in reversed(locals_) if each == name and low <= at <= high), "")
+    return _PLAIN_TYPES.get(written, "?")
 
 
 def _is(parent, field, node):
@@ -459,6 +507,7 @@ def reading(source, declared, captured, broken):
     _, groups, named, anonymous = _declared(source, declared)
     defined = _defined(source, groups)
     around, uses, locals_, own = SYNTAX.Open((int(first), held[3]) for first, held in defined.items()), [], [], []
+    given = []
     for node in sorted(captured.get("id", []), key=lambda each: each.start_byte):
         at = node.start_byte
         if SYNTAX.misread(at, broken):
@@ -473,11 +522,13 @@ def reading(source, declared, captured, broken):
         use = _use(source, node) if row is None and at not in named and node.parent.type != "enum_constant" else None
         if use is not None:
             uses.append(f"{use[0]}\t{at}\t{use[1]}\t{use[2]}\t{around.around(at)}")
+            taken = _given(source, node, locals_)
+            given += [f"{at}\t{taken}"] if taken is not None else []
     return {
         "use": "\n".join(uses), "loc": "\n".join("\t".join(map(str, row)) + "\t" for row in sorted(locals_, key=lambda row: row[2])), "def": defined,
         "err": "\n".join(f"{low}\t{high}" for low, high in broken),
         "anon": "\n".join(f"{body.start_byte}\t{body.end_byte}\t{_made_with_a_body(source, body)}" for body in anonymous),
-        "lam": "", "own": "\n".join(own), "bare": "", "cast": "", "is": "",
+        "lam": "", "own": "\n".join(own), "bare": "", "cast": "", "is": "", "given": "\n".join(given),
     }
 
 

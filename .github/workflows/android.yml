@@ -102,7 +102,7 @@ jobs:
       - name: Set up tree-sitter
         # The files server reads the syntax tree of a Kotlin, Java, TypeScript or JavaScript file where python3 can import tree-sitter
         # and the language's grammar (andcode-files-syntax.py). FilesSyntaxTreeScriptTest,
-        # FilesSyntaxReadingScriptTest and FilesSyntaxReferencesScriptTest need Kotlin's, FilesSyntaxJavaScriptTest
+        # FilesSyntaxReadingScriptTest and FilesSyntaxReferencesScriptTest need Kotlin's, the FilesSyntaxJava* tests
         # Java's, FilesSyntaxTypeScriptTest those of TypeScript and JavaScript; every other test answers the same without them.
         run: python -m pip install --disable-pip-version-check tree-sitter==0.27.0 tree-sitter-kotlin==1.1.0 tree-sitter-java==0.23.5 tree-sitter-typescript==0.23.2 tree-sitter-javascript==0.25.0
 

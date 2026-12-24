@@ -201,8 +201,8 @@ _STEPS = {"": ("call", ""), "?": ("expr", ""), "this": ("this", ""), "super": ("
 
 def _step(at, part):
     """The step that [part] of a packed chain stands for, the [at]th from the outermost (see unpacked)."""
-    if part.startswith("this@"):
-        return "this", part[5:]
+    if part.startswith(("this@", "super@")):
+        return tuple(part.split("@", 1))
     return _STEPS.get(part, ("name" if at == 0 else "member", part))
 
 
@@ -212,7 +212,7 @@ def unpacked(extra):
     is "c" a call, "m" a member called, "r" a member read, "t" a type, "v" a value, "f" a function reference; the steps
     are what stands before the dot, outermost first: ("name", n) a name used on its own, ("member", n) what follows a
     dot, ("call", "") a name called for what it returns, ("this", "") or ("this", label) for ``this@label``,
-    ("super", "") or ("expr", "") what no declaration tells; and the owner is the first byte of the definition the use
+    ("super", "") or, for ``Outer.super`` of Java, ("super", label), or ("expr", "") what no declaration tells; and the owner is the first byte of the definition the use
     sits in, -1 at the top of a file.
     "loc": (name, type, first byte, last byte, callable) of each parameter and each value declared in a function, the
     callable being "f" where a call calls the value (a function's type, a lambda, a function reference, a lambda's
@@ -228,8 +228,9 @@ def unpacked(extra):
     to. "bare": as _without_this gives them. "cast": the first byte of each place where ``this`` is asked what it is, or
     taken for something else, and "is": where anything is. Every type is its last name alone; where one is written with more,
     "full" has it: (first byte of the declaration or of the anonymous object, last name) -> as written, or "" where the
-    same declaration writes two types that end alike; a local's under ("loc", its first byte, its name). "js" is what
-    andcode-files-syntax-js.py says besides of a file of its languages, None for any other.
+    same declaration writes two types that end alike; a local's under ("loc", its first byte, its name).
+    "given": the first byte of each use that is a call -> what it gives, a word for each argument, for a language whose reading says it.
+    "js" is what andcode-files-syntax-js.py says besides of a file of its languages, None for any other.
     """
     uses = [(name, int(offset), kind, _steps(chain), int(owner)) for name, offset, kind, chain, owner in _rows(extra["use"])]
     full = {}
@@ -243,8 +244,13 @@ def unpacked(extra):
     lambdas = [(int(first), int(last), tuple(names.split(",")) if names else ()) for first, last, names in _rows(extra["lam"])]
     own = [(name, int(first), int(last)) for name, first, last in _rows(extra["own"])]
     errors, bare, cast, asked = ([tuple(map(int, row)) for row in _rows(extra[key])] for key in ("err", "bare", "cast", "is"))
-    return {"js": marshal.loads(extra["js"]) if extra.get("js") else None, "use": uses, "loc": locals_, "def": defs, "err": errors, "anon": anonymous, "lam": lambdas, "own": own, "full": full,
-            "bare": bare, "cast": [offset for offset, in cast], "is": [offset for offset, in asked]}
+    return {"js": _loaded(extra.get("js")), "use": uses, "loc": locals_, "def": defs, "err": errors, "anon": anonymous, "lam": lambdas, "own": own, "full": full,
+            "given": {int(at): tuple(each.split(",")) if each else () for at, each in _rows(extra.get("given", ""))}, "bare": bare, "cast": [offset for offset, in cast], "is": [offset for offset, in asked]}
+
+
+def _loaded(packed):
+    """What a reading keeps [packed] as marshal writes it, or None."""
+    return marshal.loads(packed) if packed else None
 
 
 def _rows(packed):
@@ -1153,16 +1159,14 @@ _READINGS = {"kotlin": _kotlin_reading}
 
 
 node_text, misread, Open = _text, _misread, _Open  # what those modules take from here
-
-
-READ_WITH = [__file__]  # what decides what a definition is: this file, and each module that reads a language
+SOURCES = [__file__]  # the scripts that decide what a definition is, for whoever keeps what they said
 
 
 def add(language, module):
     """Reads [language] with [module], which stands beside this one: it names the grammar's package, has the queries and
     says what the nodes of a file mean."""
-    READ_WITH.append(module.__file__)
     GRAMMARS[language], _QUERIES[language], IDENTIFIERS[language] = module.GRAMMAR, module.DECLARATIONS, module.IDENTIFIERS
+    SOURCES.append(module.__file__)
 
     def definitions_of(loaded, source, fallback):
         core, parsed, query, _ = loaded
@@ -1181,7 +1185,7 @@ def add(language, module):
 
 def add_all(module):
     """Reads the languages of [module], one that says itself which of its grammars reads a file best (its parse)."""
-    READ_WITH.append(module.__file__)
+    SOURCES.append(module.__file__)
     SECOND.update(module.SECOND)
     for language, grammar in module.LANGUAGES.items():
         GRAMMARS[language], _, LANGUAGE_OF[language] = grammar.partition(":")
