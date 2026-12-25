@@ -233,7 +233,7 @@ def _find_export(path, name):
             found += own
             todo += [] if own else _starred(file, other, name)
             broken = broken or other["broken"]
-    return found or ([None] if broken else [])
+    return found or ([None] if broken or said["loose"] else [])  # what a module of Node exports is known when it runs
 
 
 def _own_export(path, said, name):
@@ -559,7 +559,9 @@ def _members(value, name, seen=()):
     found = _own_members(path, at, name, how)
     if how == "object" and found and _is_spread_behind(said["has"].get(at, {}), found):
         return _spread_over(value, found, name, (*seen, (path, at)))
-    return (found, _CLOSED) if found or how == "function" else _from_above(value, name, (*seen, (path, at)))
+    if how == "function" and not found:
+        return [], _OPEN if _is_script(path) else _CLOSED
+    return (found, _CLOSED) if found else _from_above(value, name, (*seen, (path, at)))
 
 
 def _exported_members(path, name):
@@ -799,29 +801,25 @@ def _place_of(candidate):
     return known[key]
 
 
-def _is_an_entry(path, at):
-    """Whether the member at [at] of the file [path] is an entry of an object literal."""
-    holder = _holder_of(path, at)
-    return holder is not None and holder[0] == "object"
-
-
 def _named_in(found):
-    """The places that the entries among [found] name: the function ``save`` of the entry in ``module.exports = { save }``."""
-    named, todo = set(), [each for each in found if _is_an_entry(*each)]
+    """The places that the members among [found] name: the function ``save`` of the entry in ``module.exports = { save }``, or of ``lib.save = save``."""
+    named, todo = set(), [each for each in found if _holder_of(*each) is not None]
     while todo:
         path, at = todo.pop()
         typed = _read(path)["types"].get(at)
-        if typed is None or typed[0] != "of" or typed[1].endswith("."):
-            continue
-        before, _, last = typed[1].rpartition(".")
-        if before:
-            targets = [target for value in _means(path, ("of", before, typed[2])) for target in _inside(value, last)]
-        else:
-            targets = [target for row in _row_of(path, typed[2], last, "v") for target in _targets(path, row)]
-        more = _told(targets)[0] - named
-        named |= more
-        todo += [each for each in more if _is_an_entry(*each)]
+        for each in typed[1] if typed is not None and typed[0] == "or" else (typed,):
+            more = _named_as(path, each) - named if each is not None and each[0] == "of" and not each[1].endswith(".") else set()
+            named |= more
+            todo += [one for one in more if _holder_of(*one) is not None]
     return named
+
+
+def _named_as(path, typed):
+    """The places that the names of [typed], ("of", names, at), stand for in the file [path]."""
+    before, _, last = typed[1].rpartition(".")
+    if before:
+        return _told([target for value in _means(path, ("of", before, typed[2])) for target in _inside(value, last)])[0]
+    return _told([target for row in _row_of(path, typed[2], last, "v") for target in _targets(path, row)])[0]
 
 
 def _named_by_entries(site):
@@ -839,7 +837,8 @@ def keeps_its_entry(site):
 
 def _keeps_its_entry(site):
     for path, at in _meaning(site)[0] if _named_by_entries(site) else ():
-        if _is_an_entry(path, at) and not any(how == "is" and what == ("lit", _holder_of(path, at)[2]) for _, how, what in _read(path)["exports"]):
+        holder = _holder_of(path, at)
+        if holder is not None and not (holder[0] == "object" and holder[2] in _read(path)["moved"]):
             return True
     return False
 
@@ -890,11 +889,27 @@ def _level_unsaid(site, candidate, at, peers, more, how):
     narrowed = more != _OPEN and steps and _may_be_seen_as(site, candidate.path, at)
     everywhere = _is_everywhere(candidate, at)
     if more == _OPEN or narrowed or steps and everywhere:
-        return 1 if how else _by_pattern(site, candidate, at, peers, narrowed or kind != "r")
+        weighed = 1 if how else _by_pattern(site, candidate, at, peers, narrowed or kind != "r")
+        return _of_a_module(site, candidate, at, weighed) if more == _OPEN and steps else weighed
     if steps or _row_of(site["path"], offset, site["use"][0]):
         return 0
     # A name that nothing in the file declares is a global one: one of the project's, or what a script may have made one.
     return 2 if everywhere else _by_pattern(site, candidate, at, peers, True)
+
+
+def _of_a_module(site, candidate, at, weighed):
+    """What the line patterns [weighed] of a use of the [candidate], declared at [at], by the module that stands before the dot of the use [site]: one of Node
+    that does not say in so many words that it exports the name has likely the one of its file; and where a function has a module of its own by the name
+    of that, the patterns see only the last."""
+    if _holder_of(candidate.path, at) is not None:
+        return weighed
+    values = _means(site["path"], _read(site["path"])["before"].get(site["use"][1]) or _names_before(site))
+    modules = {value[1] for value in values if value is not None and value[0] == "all"}
+    if modules and len(modules) == len(values):
+        return 2 if candidate.path in modules else min(weighed, 1)
+    first = site["use"][3][0]
+    rows = _row_of(site["path"], site["use"][1], first[1], "v") if first[0] == "name" else ()
+    return min(weighed, 1) if any(row[3] != _FAR for row in rows) else weighed
 
 
 def _may_be_seen_as(site, path, at):

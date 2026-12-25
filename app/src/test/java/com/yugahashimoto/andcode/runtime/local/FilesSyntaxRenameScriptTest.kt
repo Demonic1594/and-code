@@ -2,17 +2,10 @@ package com.yugahashimoto.andcode.runtime.local
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
-import org.junit.Before
 import org.junit.Test
 
 /** What a rename in a TypeScript or JavaScript file does with what its syntax tree knows, see [FilesSyntaxTypeScriptTest]. */
-class FilesSyntaxRenameScriptTest : FilesScriptProject() {
-    @Before
-    fun needsTrees() {
-        assumeTrue("needs tree-sitter and its TypeScript and JavaScript grammars", readsScriptsByTree())
-    }
-
+class FilesSyntaxRenameScriptTest : FilesSyntaxScriptProject() {
     @Test
     fun `a rename leaves a parameter of the name in a file that hands the function on`() {
         write(STORE, "export function load(x: number) { return x; }")
@@ -97,7 +90,7 @@ class FilesSyntaxRenameScriptTest : FilesScriptProject() {
     }
 
     @Test
-    fun `a rename of a function leaves the method of a value that hides its module`() {
+    fun `a rename of a function asks about the method of a value that hides its module`() {
         write(STORE, "export function save(x: number) { return x; }")
         write("src/lib/session.ts", "export class Session {", "  save(x: number) { return x; }", "}")
         write(
@@ -107,8 +100,8 @@ class FilesSyntaxRenameScriptTest : FilesScriptProject() {
             "export function own() { const store = new Session(); store.save(2); }",
             "store.save(1);",
         )
-        rename("save", STORE, 1, "keep")
-        assertTrue(read(APP), "store.save(2); }\nstore.keep(1);" in read(APP))
+        val reply = tool("files_rename_symbol", """{"symbol": "save", "file": "$STORE", "line": 1, "new_name": "keep"}""")
+        assertTrue(reply, "  $APP:3: " in reply)
     }
 
     @Test
@@ -125,13 +118,6 @@ class FilesSyntaxRenameScriptTest : FilesScriptProject() {
         rename("Session.save", STORE, 1, "keep")
         assertTrue(read(APP), "session.keep = (x) => x;" in read(APP) && "draft.save = (x) => x;" in read(APP))
     }
-
-    private fun rename(
-        symbol: String,
-        file: String,
-        line: Int,
-        name: String,
-    ) = tool("files_rename_symbol", """{"symbol": "$symbol", "file": "$file", "line": $line, "new_name": "$name", "dry_run": false}""")
 
     private companion object {
         const val STORE = "src/lib/store.ts"

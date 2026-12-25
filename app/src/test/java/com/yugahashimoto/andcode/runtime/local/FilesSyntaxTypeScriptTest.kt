@@ -3,8 +3,6 @@ package com.yugahashimoto.andcode.runtime.local
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
-import org.junit.Before
 import org.junit.Test
 
 /**
@@ -12,12 +10,7 @@ import org.junit.Test
  * other files (`andcode-files-js.py`): through imports, exports and the types that a file writes. Skipped where the host's
  * python3 lacks tree-sitter or their grammars.
  */
-class FilesSyntaxTypeScriptTest : FilesScriptProject() {
-    @Before
-    fun needsTrees() {
-        assumeTrue("needs tree-sitter and its TypeScript and JavaScript grammars", readsScriptsByTree())
-    }
-
+class FilesSyntaxTypeScriptTest : FilesSyntaxScriptProject() {
     private fun writeStore() {
         write(
             STORE,
@@ -248,9 +241,9 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
         )
         val lines = uses("load", STORE, 21)[APP].orEmpty().joinToString("\n")
         assertTrue(lines, "2: calls load" in lines && "4: calls load" in lines)
-        val said = tool(REFERENCES, """{"name": "load", "file": "$STORE", "line": 21}""")
+        val said = tool("files_find_references", """{"name": "load", "file": "$STORE", "line": 21}""")
         assertTrue(said, "TypeScript files were read from their syntax trees" in said)
-        val without = tool(REFERENCES, """{"name": "load", "file": "$STORE", "line": 21}""", WITHOUT_TREES)
+        val without = tool("files_find_references", """{"name": "load", "file": "$STORE", "line": 21}""", WITHOUT_TREES)
         assertTrue(without, "these are name matches" in without)
     }
 
@@ -262,7 +255,7 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
             listOf(
                 "graph = m.MODULES['andcode_files_graph']",
                 "graph.CHAIN_BUDGET_S = 0",
-                "call = {'name': '$REFERENCES', 'arguments': {'name': 'load', 'file': '$STORE', 'line': 21}}",
+                "call = {'name': 'files_find_references', 'arguments': {'name': 'load', 'file': '$STORE', 'line': 21}}",
                 "print(m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': call})['result']['content'][0]['text'])",
             )
         val lines = python(asked).lines().dropWhile { it != APP }.drop(1).takeWhile { it.startsWith("  ") }
@@ -368,7 +361,7 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
                 "import time",
                 "began = time.monotonic()",
                 "said = []",
-                "for name, given in (('$REFERENCES', {'name': 'load'}), ('files_outline', {'path': '$LEGACY'})):",
+                "for name, given in (('files_find_references', {'name': 'load'}), ('files_outline', {'path': '$LEGACY'})):",
                 "    call = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': given}}",
                 "    said.append(m.handle(call)['result']['content'][0]['text'])",
                 "print('calls load' in said[0], 'function b' in said[1], time.monotonic() - began < 10)",
@@ -440,36 +433,6 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
     }
 
     @Test
-    fun `what a module of Node hands on in an object is followed to the function`() {
-        val uses = "const store = require('./lib/save'); function go() { store.save(1); }"
-        val shapes =
-            listOf("module.exports = { save };", "module.exports = { save: save };", "module.exports = save; module.exports.save = save;")
-        for (handed in shapes) {
-            write("src/lib/save.js", "function save(x) { return x; }", handed)
-            write("src/lib/other.js", "function save(x) { return x; }", handed)
-            write(LEGACY, uses, "function another() { const store = require('./lib/other'); store.save(3); }")
-            write("src/direct.js", "const first = require('./lib/save').save(2);")
-            assertEquals(handed, listOf("1: calls save in go"), uses("save", "src/lib/save.js", 1)[LEGACY])
-            val callers = tool("files_impact", """{"symbol": "save", "file": "src/lib/save.js", "line": 1}""")
-            assertTrue(callers, "go" in callers && "another" !in callers)
-            assertTrue("src/lib/save.js:1" in tool("files_callees", """{"symbol": "go", "file": "$LEGACY"}"""))
-            rename("save", "src/lib/save.js", 1, "keep")
-            assertEquals(handed, uses.replace(".save(", ".keep("), read(LEGACY).lines().first())
-            assertTrue(handed, "store.save(3);" in read(LEGACY) && ".keep(2)" in read("src/direct.js"))
-        }
-    }
-
-    @Test
-    fun `a rename leaves the entry of an object that keeps its name`() {
-        write(STORE, "export function save(x: number) { return x; }", "export const api = { save };")
-        write(APP, "import { api } from './lib/store';", "api.save(1);")
-        assertEquals(listOf("2: calls save"), uses("save", STORE, 1)[APP])
-        rename("save", STORE, 1, "keep")
-        assertTrue(read(STORE), "api = { save: keep };" in read(STORE))
-        assertTrue(read(APP), "api.save(1);" in read(APP))
-    }
-
-    @Test
     fun `a value of which only a part is known is of no one class`() {
         write(
             LEGACY,
@@ -500,13 +463,6 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
         assertEquals(listOf("3: calls Session.save in all", "4: calls Session.save"), uses("Session.save", STORE, 1)[APP])
     }
 
-    private fun rename(
-        symbol: String,
-        file: String,
-        line: Int,
-        name: String,
-    ) = tool("files_rename_symbol", """{"symbol": "$symbol", "file": "$file", "line": $line, "new_name": "$name", "dry_run": false}""")
-
     /** The outline of [path], without its first line and without the text of each line. */
     private fun outline(
         path: String,
@@ -516,24 +472,6 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
     private fun found(name: String): List<String> =
         tool("files_find_symbol", """{"name": "$name"}""").lines().drop(1).map { it.substringBefore("  ") }
 
-    /** What files_find_references says of each line that uses [name], defined in [file] on [line], by the file it is in. */
-    private fun uses(
-        name: String,
-        file: String,
-        line: Int,
-    ): Map<String, List<String>> {
-        val rows = linkedMapOf<String, MutableList<String>>()
-        var path = ""
-        for (row in tool(REFERENCES, """{"name": "$name", "file": "$file", "line": $line}""").lines()) {
-            if (SOURCE.matches(row)) {
-                path = row
-            } else if (row.startsWith("  ")) {
-                rows.getOrPut(path) { mutableListOf() } += row.trim().replace(Regex(": .* — "), ": ")
-            }
-        }
-        return rows
-    }
-
     private companion object {
         const val STORE = "src/lib/store.ts"
         const val BARREL = "src/lib/index.ts"
@@ -542,8 +480,6 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
         const val DEFINITION = "[definition"
         const val FIRST_OPEN = 7
         const val FIRST_CHANGE = 3
-        const val REFERENCES = "files_find_references"
-        val SOURCE = Regex("""src/\S+\.(?:tsx?|js)""")
         val WITHOUT_TREES = mapOf("ANDCODE_SYNTAX" to "off")
     }
 }

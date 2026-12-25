@@ -50,6 +50,7 @@ _DECLARED = """
 (method_definition) @decl
 (pair) @decl
 (expression_statement (assignment_expression) @decl)
+(assignment_expression right: (assignment_expression) @decl)
 (function_expression name: (identifier)) @decl
 (class_static_block) @block
 (ERROR) @error
@@ -233,7 +234,7 @@ _IN_A_NAMED = {"object", "pair", "arguments", "call_expression", "new_expression
 def _at_the_top(node):
     """Whether the statement around [node] stands at the top of its file or of a namespace."""
     around = node.parent
-    while around is not None and around.type in ("lexical_declaration", "variable_declaration", "export_statement", "ambient_declaration", "expression_statement"):
+    while around is not None and around.type in ("lexical_declaration", "variable_declaration", "export_statement", "ambient_declaration", "expression_statement", "assignment_expression"):
         around = around.parent
     return around is None or around.type == "program" or around.type == "statement_block" and around.parent.type in ("internal_module", "module", "ambient_declaration")
 
@@ -378,6 +379,7 @@ def _any_of(types):
 
 _MORE = ("more",)  # beside what a list is written with: what is put into it later may be of another type
 _OF_ANOTHER = {"member_expression", "subscript_expression"}  # what names a member of something
+_EXPORTS = re.compile(rb"\b(?:exports|module)\b")  # in a script that says what it exports by what it runs
 SPREAD = "..."  # among the entries of an object: where the last thing is spread in it, whose entries come before those that stand above that
 _TAKES_ONE = {"at", "every", "find", "findLast", "flatMap", "forEach", "map", "pop", "shift", "some"}  # methods of a list that give no list like it
 
@@ -753,6 +755,7 @@ class _Reader(_Types):
         self.added = []  # (first byte, last byte) of each ``declare global`` and ``declare module``
         self.imports = []  # (module, what of it), "*" for all and "=" for what it is as a whole
         self.exports = []  # (name, how, what): "at" a place, "by" a name here, "of" (module, name), "is" a type
+        self.moved = []  # where an object is written that is all of a module: ``module.exports = { … }``, ``export default { … }``
         self.stars = []  # the modules whose exports are handed on
         self.locals = []
         self.definitions = {node.start_byte: kind for node, kind, _ in groups}
@@ -1270,6 +1273,7 @@ class _Reader(_Types):
             self._export_declared(declared, default)
         elif value is not None:
             self.exports.append(("default", *self._exported(value)))
+            self.moved.append(_bare(value).start_byte)
         else:
             self._export_named(node)
 
@@ -1312,10 +1316,13 @@ class _Reader(_Types):
     def take_assignment(self, node):
         """Takes ``module.exports = ...`` and ``exports.name = ...`` where [node] is one, and what else a script puts on a function."""
         left, right = node.child_by_field_name("left"), _bare(node.child_by_field_name("right"))
+        while right.type == "assignment_expression":  # ``exports.save = exports.store = save``
+            right = _bare(right.child_by_field_name("right"))
         if node.start_byte in self.definitions or left.type != "member_expression" or not _at_the_top(node):
             return
         if self.text(left) == "module.exports":
             self.exports.append(("=", *self._exported(right)))
+            self.moved.append(right.start_byte)
             for each in right.named_children if right.type == "object" else ():
                 self._export_entry(each)
             return
@@ -1553,6 +1560,7 @@ def reading(source, declared, captured, broken, language):
         "use": "\n".join(uses), "loc": "\n".join("\t".join(map(str, row)) for row in sorted(reader.locals, key=lambda row: row[2])), "def": defined,
         "err": "\n".join(f"{low}\t{high}" for low, high in broken), "anon": "", "lam": "", "own": "", "bare": "", "cast": "", "is": "",
         "js": marshal.dumps({"bound": reader.bound, "types": reader.types, "has": reader.has, "on": reader.on, "before": reader.before, "imports": reader.imports,
-               "exports": reader.exports, "stars": reader.stars, "added": reader.added, "named": _specifiers(captured, source),
+               "exports": reader.exports, "stars": reader.stars, "added": reader.added, "named": _specifiers(captured, source), "moved": reader.moved,
+               "loose": language == "javascript" and _EXPORTS.search(source) is not None,
                "bodiless": _bodiless(groups)}),  # packed: as objects it takes ten times what the file does, for as long as the server lives
     }
