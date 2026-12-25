@@ -433,6 +433,29 @@ class FilesSyntaxTypeScriptTest : FilesSyntaxScriptProject() {
     }
 
     @Test
+    fun `what a type makes of a class, what is disposed of and what is spread last is followed`() {
+        write(
+            STORE,
+            "export class Session { save(x: number) { return x; } }",
+            "export const one = { load() {} };",
+            "export const two = { load() {} };",
+        )
+        write(
+            APP,
+            "import { Session, one, two } from './lib/store';",
+            "async function open() { return new Session(); }",
+            "export function made(it: InstanceType<typeof Session>) { it.save(1); }",
+            "export function awaited(it: Awaited<ReturnType<typeof open>>) { it.save(2); }",
+            "export async function disposed() { await using it = new Session(); it.save(3); }",
+            "const both = { ...one, ...two }; both.load();",
+        )
+        val expected = listOf("3: calls Session.save in made", "4: calls Session.save in awaited", "5: calls Session.save in disposed")
+        assertEquals(expected, uses("Session.save", STORE, 1)[APP])
+        assertEquals(null, uses("one.load", STORE, 2)[APP])
+        assertEquals(listOf("6: calls two.load"), uses("two.load", STORE, 3)[APP])
+    }
+
+    @Test
     fun `a value of which only a part is known is of no one class`() {
         write(
             LEGACY,

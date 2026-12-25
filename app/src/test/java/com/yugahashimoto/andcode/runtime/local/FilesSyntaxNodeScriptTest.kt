@@ -72,6 +72,59 @@ class FilesSyntaxNodeScriptTest : FilesSyntaxScriptProject() {
     }
 
     @Test
+    fun `a rename follows an export that is no function itself`() {
+        val shapes =
+            listOf(
+                "exports.save = (x) => save(x);",
+                "exports.save = wrapped(save);",
+                "const held = { save }; exports.save = held.save;",
+                "exports.save = exports.save || save;",
+                "module.exports = { save: wrapped(save) };",
+            )
+        for (handed in shapes) {
+            write(SAVE, "function save(x) { return x; }", "const wrapped = (call) => (x) => call(x);", handed)
+            write(LEGACY, "const { save } = require('./lib/save');", "function go() { return save(1); }")
+            rename("save", SAVE, 1, "keep")
+            assertEquals(handed, "const { keep } = require('./lib/save');\nfunction go() { return keep(1); }", read(LEGACY).trim())
+        }
+    }
+
+    @Test
+    fun `a rename of a function leaves the method of a class without a name`() {
+        val shapes =
+            listOf(
+                "module.exports = class { save(x) { return save(x); } };",
+                "function Box() {} Box.prototype = { save: function (x) { return save(x); } }; module.exports = Box;",
+                "module.exports = (Base) => class extends Base { save(x) { return save(x); } };",
+            )
+        for (handed in shapes) {
+            write(SAVE, "function save(x) { return x; }", handed)
+            rename("save", SAVE, 1, "keep")
+            assertEquals(handed.replace("return save(x)", "return keep(x)"), read(SAVE).trim().lines().last())
+        }
+    }
+
+    @Test
+    fun `a function is followed through what takes it out of its module or hands it on`() {
+        write(SAVE, "function save(x) { return x; }", "module.exports = { save };")
+        write(LEGACY, "const save = require('./lib/save').save;", "function go() { return save(1); }")
+        assertEquals(listOf("1: uses save", "2: calls save in go"), uses("save", SAVE, 1)[LEGACY])
+        for (handed in listOf("exports.save = require('./save').save;", "module.exports = require('./save');")) {
+            write("src/lib/again.js", handed)
+            write(LEGACY, "const again = require('./lib/again');", "function go() { return again.save(1); }")
+            assertEquals(handed, listOf("2: calls save in go"), uses("save", SAVE, 1)[LEGACY])
+        }
+    }
+
+    @Test
+    fun `a file that takes long to read by tree is read by its lines`() {
+        write(SAVE, "function save(x) { return x; }", "module.exports = { save };")
+        val deep = "{ a: ".repeat(DEEP) + "1" + " }".repeat(DEEP)
+        write(LEGACY, "const store = require('./lib/save');", "const deep = $deep;", "store.save(1);")
+        assertTrue("3: calls save" in uses("save", SAVE, 1)[LEGACY].orEmpty())
+    }
+
+    @Test
     fun `a rename leaves the entry of what a module exports as its default`() {
         write(SAVE, "function save(x) { return x; }", "exports.default = { save };")
         write(LEGACY, "const { default: it } = require('./lib/save');", "it.save(1);")
@@ -92,6 +145,7 @@ class FilesSyntaxNodeScriptTest : FilesSyntaxScriptProject() {
 
     private companion object {
         const val SAVE = "src/lib/save.js"
+        const val DEEP = 3000
         const val STORE = "src/lib/store.ts"
         const val APP = "src/app.tsx"
         const val LEGACY = "src/legacy.js"

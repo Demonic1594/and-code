@@ -3,6 +3,7 @@ package com.yugahashimoto.andcode.runtime.local
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /** What a rename in a TypeScript or JavaScript file does with what its syntax tree knows, see [FilesSyntaxTypeScriptTest]. */
 class FilesSyntaxRenameScriptTest : FilesSyntaxScriptProject() {
@@ -27,6 +28,20 @@ class FilesSyntaxRenameScriptTest : FilesSyntaxScriptProject() {
     }
 
     @Test
+    fun `a rename whose time for the trees is spent goes by the text`() {
+        write(STORE, "export function save(x: number) { return x; }")
+        write(BARREL, "import { save } from './store';", "export { save as other };", "save(1);")
+        python(
+            "graph = m.MODULES['andcode_files_graph']",
+            "graph.CHAIN_BUDGET_S = 0",
+            "given = {'symbol': 'save', 'file': '$STORE', 'line': 1, 'new_name': 'keep', 'dry_run': False}",
+            "call = {'name': 'files_rename_symbol', 'arguments': given}",
+            "print(m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': call})['result']['content'][0]['text'])",
+        )
+        assertEquals("import { keep } from './store';\nexport { keep as other };\nkeep(1);", read(BARREL).trim())
+    }
+
+    @Test
     fun `a rename takes a value for the one of its block, its function or its prototype`() {
         write(STORE, "export class Session { save(x: number) { return x; } }", "export class Draft { save(x: number) { return x; } }")
         val sessions =
@@ -34,10 +49,11 @@ class FilesSyntaxRenameScriptTest : FilesSyntaxScriptProject() {
                 "const a = (n: number) => { switch (n) { case 1: { const item = new Session(); item.save(1); } } item.save(2); };",
                 "function run(item: Session): 'a' | 'b' { item.save(1); return 'a'; }",
                 "const b = (n: number) => n ? (item: Session) => 1 : () => item.save(2);",
-                "function c(item: Session) { return (n: number) => n ? (item: Draft) => item.save(2) : () => item.save(1); }",
                 "item.save(2);",
             )
         write(APP, "import { Session, Draft } from './lib/store';", "const item = new Draft();", *sessions.toTypedArray())
+        val around = "export function c(item: Session) { return (n: number) => n ? (item: Draft) => item.save(2) : () => item.save(1); }"
+        write("src/around.ts", "import { Session, Draft } from './lib/store';", around)
         write(
             LEGACY,
             "function Page() {}",
@@ -47,6 +63,9 @@ class FilesSyntaxRenameScriptTest : FilesSyntaxScriptProject() {
             "Other.prototype.load = function (x) { return x; };",
             "Other.prototype.show = function () { this.load(2); };",
         )
+        val asked = tool("files_rename_symbol", """{"symbol": "Session.save", "file": "$STORE", "line": 1, "new_name": "keep"}""")
+        assertEquals(asked, listOf("  src/around.ts:2: $around"), asked.lines().filter { "  — " in it }.map { it.substringBefore("  — ") })
+        File(project, "src/around.ts").delete()
         rename("Session.save", STORE, 1, "keep")
         assertEquals(sessions.map { it.replace("save(1)", "keep(1)") }, read(APP).lines().drop(2).filter(String::isNotBlank))
         rename("Page.load", LEGACY, 2, "open")

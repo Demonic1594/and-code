@@ -23,6 +23,7 @@ be where it stands, ("taken", type) what a pattern takes apart and ("none",) one
 
 import marshal
 import re
+import time
 
 SYNTAX = None  # andcode-files-syntax.py, which register gives
 
@@ -130,6 +131,9 @@ def _blank(found):
     return found.group() if found.group(1) else re.sub(rb"[^\n]", b" ", found.group())
 
 
+_USING = re.compile(rb"(?<![\w$.])(?:await[ \t]+)?using(?=[ \t]+[A-Za-z_$][\w$]*\s*(?:[:=](?![=>])|of\b))")
+
+
 def _mended(source):
     """[source] with what the grammar is too old for in other words of the same length, so that every place stays where it is."""
     plain = _COMMENT.sub(_blank, source)
@@ -146,6 +150,11 @@ def _mended(source):
     return bytes(changed)
 
 
+def _as_const(found):
+    """``using file = open()`` as the grammar knows it, in as many bytes; it reads that as a value given to a name that nothing declares."""
+    return b"const".ljust(len(found.group()))
+
+
 def parse(language, source, load):
     """
     (what [load] gives for the grammar that reads [source] best, its tree), for a file of [language]. A .tsx file is TypeScript
@@ -153,6 +162,7 @@ def parse(language, source, load):
     """
     order = ("javascript",) if language == "javascript" else ("tsx", "typescript") if _MARKUP.search(source) else ("typescript", "tsx")
     best = None
+    source = _USING.sub(_as_const, source)
     for mend in (bytes, _mended):  # as it is, and only where no grammar reads that in full with the newer forms in older words
         text = mend(source)
         for each in order:
@@ -234,7 +244,9 @@ _IN_A_NAMED = {"object", "pair", "arguments", "call_expression", "new_expression
 def _at_the_top(node):
     """Whether the statement around [node] stands at the top of its file or of a namespace."""
     around = node.parent
-    while around is not None and around.type in ("lexical_declaration", "variable_declaration", "export_statement", "ambient_declaration", "expression_statement", "assignment_expression"):
+    for _ in range(MAX_AROUND):
+        if around is None or around.type not in ("lexical_declaration", "variable_declaration", "export_statement", "ambient_declaration", "expression_statement", "assignment_expression"):
+            break
         around = around.parent
     return around is None or around.type == "program" or around.type == "statement_block" and around.parent.type in ("internal_module", "module", "ambient_declaration")
 
@@ -325,7 +337,49 @@ def _does_nothing(node):
     return node.type in _SIGNATURES or node.type == "property_signature" or node.type == "variable_declarator" and node.child_by_field_name("value") is None
 
 
-def _declared(source, declared):
+def _time_for(source):
+    """Until when the file [source] may be read, by its length."""
+    return time.monotonic() + READ_S + len(source) / READ_PER_S
+
+
+def _check(until):
+    """Ends the reading of a file whose time is spent, so that the line patterns read it: what stands deep in each other takes far more than its length."""
+    if time.monotonic() > until:
+        raise TimeoutError
+
+
+def _unnamed(source, node, scope):
+    """The scope of the member [node], which stands in what is called [scope], by what holds it where that has no name: ``default`` for
+    ``export default class { … }``, ``class`` for another, ``Box`` for ``Box.prototype = { … }``."""
+    body = node.parent
+    if body is None or body.type not in ("class_body", "object"):
+        return scope
+    if body.type == "object":
+        outer = _bare_parent(body)
+        on = _text(source, outer.child_by_field_name("left")) if outer.type == "assignment_expression" else ""
+        return on[: -len(".prototype")] if re.fullmatch(r"[\w$]+\.prototype", on) else scope
+    outer = _bare_parent(body.parent)
+    called = body.parent.child_by_field_name("name") is not None or outer.type in _HOLD_FUNCTIONS
+    if called and not (outer.type == "assignment_expression" and _text(source, outer.child_by_field_name("left")) == "module.exports"):
+        return scope
+    return f"{scope}.{'default' if outer.type == 'export_statement' else 'class'}".lstrip(".")
+
+
+def _holds_an_object(node):
+    """Whether [node] is the entry of a named object that is an object itself: ``{ list: { load() {} } }``."""
+    return node.type == "pair" and _bare(node.child_by_field_name("value")).type == "object" and _has_a_name(node.parent)
+
+
+def _tell_exports(symbols, groups):
+    """Gives ``exports.save = (x) => save(x)`` beside a function of that name a scope, as it is another one."""
+    put = [node.type == "assignment_expression" and not symbol["scope"] for symbol, (node, _, _) in zip(symbols, groups)]
+    tops = {symbol["name"] for symbol, is_put in zip(symbols, put) if not symbol["scope"] and not is_put}
+    for symbol, is_put in zip(symbols, put):
+        if is_put and symbol["name"] in tops:
+            symbol["scope"] = "exports"
+
+
+def _declared(source, declared, until=float("inf")):
     """
     ([symbol, ...], [(node, kind, name node), ...], first bytes of the names) of a file's declarations [(first byte, last byte, node,
     is a definition, declares a type), ...] in document order.
@@ -333,6 +387,7 @@ def _declared(source, declared):
     symbols, groups, named = [], [], set()
     open_by = []  # (last byte, scope inside) of each declaration still open
     for start, end, node, definition, _ in declared:
+        _check(until)
         while open_by and open_by[-1][0] <= start:
             open_by.pop()
         scope = open_by[-1][1] if open_by else ""
@@ -340,10 +395,10 @@ def _declared(source, declared):
         name = _name_node(node) if definition and not twice else None
         kind = _kind(source, node) if name is not None else None
         if kind is None:
-            if node.type == "pair" and name is not None and _bare(node.child_by_field_name("value")).type == "object" and _has_a_name(node.parent):
+            if name is not None and _holds_an_object(node):
                 open_by.append((end, f"{scope}.{_name(source, name)}".lstrip(".")))
             continue
-        scope, called = _scope_of(source, node, scope), _name(source, name)
+        scope, called = _unnamed(source, node, _scope_of(source, node, scope)), _name(source, name)
         symbol = {"name": called, "kind": kind, "line": name.start_point.row + 1, "end": node.end_point.row + 1, "scope": scope, "signature": ""}
         symbol["placed"] = True  # in what holds it, which no line has to tell
         if _does_nothing(node):
@@ -352,12 +407,13 @@ def _declared(source, declared):
         groups.append((node, kind, name))
         named.add(name.start_byte)
         open_by.append((end, f"{scope}.{called}".lstrip(".")))
+    _tell_exports(symbols, groups)
     return symbols, groups, named
 
 
 def definitions(source, declared):
     """The symbol dicts of the file [source], whose declarations andcode-files-syntax.py found."""
-    return _declared(source, declared)[0]
+    return _declared(source, declared, _time_for(source))[0]
 
 
 # ----------------------------------------------------------------------------- types, as they are written
@@ -368,6 +424,7 @@ _PLAIN_VALUES = {"string", "template_string", "number", "regex", "true", "false"
 _COMPARED = {"==", "===", "!=", "!==", "<", ">", "<=", ">=", "+", "-", "*", "/", "%", "in", "instanceof", "&", "|", "^", "<<", ">>", ">>>", "**"}
 MAX_PARTS = 6  # types of a union, or of what a value may be, that are kept
 MAX_CHAIN = 8
+READ_S, READ_PER_S = 1.0, 100_000  # what the reading of one file may take: seconds, and bytes for each more
 MAX_AROUND = 40  # nodes around an object literal in which something is looked for that names it
 
 
@@ -742,8 +799,9 @@ def _around(node, kinds):
 class _Reader(_Types):
     """The reading of one file, a table at a time (see reading)."""
 
-    def __init__(self, source, groups, named, comments):
+    def __init__(self, source, groups, named, comments, until):
         super().__init__(source, comments)
+        self.until = until
         self.named = named
         self.uses = []  # (name, first byte, kind, what stands before it)
         self.bound = []  # (name, space, first byte, last byte, what it is, where, or which import)
@@ -760,6 +818,7 @@ class _Reader(_Types):
         self.locals = []
         self.definitions = {node.start_byte: kind for node, kind, _ in groups}
         for node, kind, name in groups:
+            _check(until)
             self._define(node, kind, name)
 
     def take_all(self, captured, assigned):
@@ -767,12 +826,15 @@ class _Reader(_Types):
         for name, take in (("comment", self.take_comment), ("type", self.take_type), ("object", self.take_object), ("function", self.take_function), ("import", self.take_import),
                            ("export", self.take_export), ("id", self.take_name), ("key", self.take_key)):
             for node in captured.get(name, ()):
+                _check(self.until)
                 take(node)
         for node in assigned:
+            _check(self.until)
             self.take_assignment(node)
         for node in captured.get("added", ()):
             self.added.append((node.start_byte, node.end_byte))
         for node in captured.get("given", ()):
+            _check(self.until)
             self.take_later_value(node)
         if self.comments is not None:
             self._take_what_is_put(captured.get("put", ()))
@@ -1316,8 +1378,8 @@ class _Reader(_Types):
     def take_assignment(self, node):
         """Takes ``module.exports = ...`` and ``exports.name = ...`` where [node] is one, and what else a script puts on a function."""
         left, right = node.child_by_field_name("left"), _bare(node.child_by_field_name("right"))
-        while right.type == "assignment_expression":  # ``exports.save = exports.store = save``
-            right = _bare(right.child_by_field_name("right"))
+        for _ in range(MAX_AROUND):  # ``exports.save = exports.store = save``
+            right = _bare(right.child_by_field_name("right")) if right.type == "assignment_expression" else right
         if node.start_byte in self.definitions or left.type != "member_expression" or not _at_the_top(node):
             return
         if self.text(left) == "module.exports":
@@ -1394,7 +1456,9 @@ class _Reader(_Types):
         """Adds to what the values at [places] are said to be that it may be something else; not to what a comment says of one."""
         for place in places:
             before = self.types.get(place)
-            if before is not None and before[0] not in ("name", "self"):
+            if before is None:
+                self.types[place] = _MORE
+            elif before[0] not in ("name", "self"):
                 self.types[place] = _any_of([*(before[1] if before[0] == "or" else [before]), _MORE])
 
     def _own_places(self, left, node):
@@ -1549,9 +1613,10 @@ def reading(source, declared, captured, broken, language):
     """What details of andcode-files-syntax.py gives for the file [source], whose declarations it found, with the nodes the query
     [captured], and nothing from what the grammar misread ([broken]). A file of the [language] JavaScript has its types in comments. Under "js" is what andcode-files-js.py asks (see _Reader)."""
     captured = {name: [node for node in nodes if not SYNTAX.misread(node.start_byte, broken)] for name, nodes in captured.items()}
-    _, groups, named = _declared(source, declared)
+    until = _time_for(source)
+    _, groups, named = _declared(source, declared, until)
     comments = _Comments(source) if language == "javascript" else None
-    reader = _Reader(source, groups, named, comments)
+    reader = _Reader(source, groups, named, comments, until)
     reader.take_all(captured, [node for _, _, node, definition, _ in declared if definition and node.type == "assignment_expression"])
     defined = {str(node.start_byte): [_name(source, name), name.start_point.row + 1, kind, node.end_byte, "", "", "", "", "", ""] for node, kind, name in groups}
     around = SYNTAX.Open((int(first), held[3]) for first, held in defined.items())

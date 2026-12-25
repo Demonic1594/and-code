@@ -2810,9 +2810,17 @@ class _Rename:
                     self.added.add((path, node.line))
 
     def _settle_rivals(self):
+        self._count_exported()
         self.rivals = self._rivals()
         self.alone = not (self.target.member and self.kin in TYPED) and not self.rivals
         self.shut = {(node.path, node.line) for node in self.rivals if self._is_private(node)}
+
+    def _count_exported(self):
+        """Counts ``exports.save = (x) => save(x)`` in the file of the function ``save`` in: the name of an export goes along with that of the function."""
+        if self.kin == "js" and not self.target.scope:
+            for symbol in self.models[self.target.path]["syms"]:
+                if symbol["n"] == self.name and symbol["sc"] == "exports":
+                    self.family.rows.setdefault((self.target.path, symbol["s"]), EXACT)
 
     def _rivals(self):
         """The other definitions of the name in the languages the renamed one can be used from."""
@@ -3162,7 +3170,8 @@ class _Rename:
         hit = self.graph._tree_hit(file.path, file.model, file.reading, file.source, number, self.name, column)  # skipcq: PYL-W0212
         if hit is None or not self.target.member and not hit[0]["use"][3]:
             return None  # a name alone is judged by the tree already
-        return hit[0] if self.graph._server("SCRIPTS").is_settled(hit[0]) else None  # skipcq: PYL-W0212
+        site = dict(hit[0], alone=True)
+        return site if self.graph._server("SCRIPTS").is_settled(site) else None  # skipcq: PYL-W0212
 
     def _is_of_an_interface(self, node):
         """Whether the definition [node] is what an interface or a type of TypeScript has under the name."""
@@ -3797,10 +3806,12 @@ class _Rename:
         """As _site, by the syntax tree of the file; None where that has no say."""
         graph = self.graph
         hit = graph._tree_hit(file.path, file.model, file.reading, file.source, number, self.name, column)  # skipcq: PYL-W0212
-        if hit is not None and self.kin == "js" and hit[0]["use"][3]:
-            return None  # the text says what is asked, as without a tree, which only corrects what that is sure of (_as_followed)
+        if hit is not None and self.kin == "js" and (hit[0]["use"][3] or graph._server("SCRIPTS").is_brought(hit[0])):  # skipcq: PYL-W0212
+            # The text says what is asked, as without a tree, which only corrects what that is sure of (_as_followed). A name that an import
+            # brings in goes with the line of that, which the text judges.
+            return None
         if hit is not None:
-            return dict(hit[0], at=column), self._caller(file, number, hit[1])
+            return dict(hit[0], at=column, alone=True), self._caller(file, number, hit[1])  # a local keeps its name, whatever it is given
         called = graph._CALL_AFTER.match(file.line(number), column + len(self.name))  # skipcq: PYL-W0212
         if file.reading["err"] and (called or file.misread(number, column)) or self.kin == "js" and self._is_no_declaration(file, number, column):
             return None
