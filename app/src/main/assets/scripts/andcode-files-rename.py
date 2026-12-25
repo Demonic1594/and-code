@@ -2755,8 +2755,11 @@ class _Family:
         found = [s for s in model["syms"] if s["n"] == name and s["sc"] == node.label and s["k"] not in self.graph.CLASS_KINDS]
         if node.lang not in ("java", "kotlin"):
             return found
-        among = self._nameless(self.target.path, self.target.line) is not None  # those of a companion are none of an object of its class
-        return [s for s in found if _holds(node, s["s"]) and self._object_with(node.path, s["s"], model) is None and (self._nameless(node.path, s["s"]) is not None) == among]
+        found = [s for s in found if _holds(node, s["s"]) and self._object_with(node.path, s["s"], model) is None]
+        apart = [s for s in found if self._nameless(node.path, s["s"]) is not None]  # those of a companion are none of an object of its class
+        if self._nameless(self.target.path, self.target.line) is None:
+            return [s for s in found if s not in apart]
+        return apart if (node.path, node.label) == (self.target.path, self.target.scope) else found
 
     def _count_in(self, node, level):
         self.types[node.path, node.label] = node
