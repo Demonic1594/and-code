@@ -96,6 +96,71 @@ class FilesSyntaxRenameScriptTest : FilesSyntaxScriptProject() {
     }
 
     @Test
+    fun `a rename goes the same way after another call on the same server`() {
+        write(STORE, "export interface Repo {", "  save(x: number): number;", "}")
+        write(
+            APP,
+            "import { Repo } from './lib/store';",
+            "export function made(): Repo {",
+            "  return {",
+            "    save(x) { return x; },",
+            "  };",
+            "}",
+        )
+        val reply =
+            python(
+                "import time",
+                "def ask(tool, **given):",
+                "    call = {'name': tool, 'arguments': given}",
+                "    said = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': call})",
+                "    return said['result']['content'][0]['text']",
+                "ask('files_find_references', name='save', file='$STORE', line=2)",
+                "time.sleep(m.MODULES['andcode_files_graph'].CHAIN_BUDGET_S + 0.05)",
+                "print(ask('files_rename_symbol', symbol='save', file='$STORE', line=2, new_name='keep'))",
+            )
+        assertTrue(reply, "  $APP:4: " in reply)
+    }
+
+    @Test
+    fun `a rename takes the uses of what a namespace has along`() {
+        for (declared in listOf("type save<T> = T[];", "interface save<T> { it: T }", "class save<T> { it?: T }")) {
+            val text = listOf("export namespace Tools {", "  $declared", "  export type Kept = save<number>;", "}")
+            write(STORE, *text.toTypedArray())
+            rename("save", STORE, 2, "Box")
+            assertEquals(text.map { it.replace("save", "Box") }, read(STORE).trim().lines())
+        }
+    }
+
+    @Test
+    fun `a rename knows a local by its blocks without time for the trees`() {
+        val text =
+            listOf(
+                "export interface Made { it: number }",
+                "function other(save: number) { return save; }",
+                "export function Made() {",
+                "  class save {}",
+                "  return new save();",
+                "}",
+                "export function last(save: number) { return save; }",
+            )
+        write(STORE, *text.toTypedArray())
+        python(
+            "m.MODULES['andcode_files_graph'].CHAIN_BUDGET_S = 0",
+            "given = {'symbol': 'save', 'file': '$STORE', 'line': 4, 'new_name': 'Kept', 'dry_run': False}",
+            "m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'files_rename_symbol', 'arguments': given}})",
+        )
+        assertEquals(text.mapIndexed { at, line -> if (at in 3..4) line.replace("save", "Kept") else line }, read(STORE).trim().lines())
+    }
+
+    @Test
+    fun `a rename follows what a namespace has by the name of that`() {
+        write(STORE, "export namespace Tools {", "  export type Box<T> = T[];", "}")
+        write(APP, "import { Tools } from './lib/store';", "export type Kept = Tools.Box<number>;")
+        rename("Box", STORE, 2, "Case")
+        assertTrue(read(APP), "Tools.Case<number>" in read(APP))
+    }
+
+    @Test
     fun `a rename takes a value for the one of its block, its function or its prototype`() {
         write(STORE, "export class Session { save(x: number) { return x; } }", "export class Draft { save(x: number) { return x; } }")
         val sessions =

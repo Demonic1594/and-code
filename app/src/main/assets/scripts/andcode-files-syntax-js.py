@@ -350,14 +350,19 @@ def _check(until):
 
 def _unnamed(source, node, scope):
     """The scope of the member [node], which stands in what is called [scope], by what holds it where that has no name: ``default`` for
-    ``export default class { … }``, ``class`` for another, ``Box`` for ``Box.prototype = { … }``."""
+    ``export default class { … }``, ``class`` for another, ``Box`` for ``Box.prototype = { … }`` and ``app.handlers`` for ``app.handlers = { … }``."""
     body = node.parent
     if body is None or body.type not in ("class_body", "object"):
         return scope
     if body.type == "object":
         outer = _bare_parent(body)
         on = _text(source, outer.child_by_field_name("left")) if outer.type == "assignment_expression" else ""
-        return on[: -len(".prototype")] if re.fullmatch(r"[\w$]+\.prototype", on) else scope
+        if on in ("", "module.exports", "exports"):
+            return scope
+        if re.fullmatch(r"[\w$]+\.prototype", on):
+            return on[: -len(".prototype")]
+        put = re.sub(r"^(?:module\.)?exports\.", "", on)  # ``app.handlers = { … }``
+        return f"{scope}.{put if re.fullmatch(r'[\w$.]+', put) else 'object'}".lstrip(".")
     outer = _bare_parent(body.parent)
     called = body.parent.child_by_field_name("name") is not None or outer.type in _HOLD_FUNCTIONS
     if called and not (outer.type == "assignment_expression" and _text(source, outer.child_by_field_name("left")) == "module.exports"):

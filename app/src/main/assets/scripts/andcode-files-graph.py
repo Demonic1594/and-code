@@ -1019,6 +1019,7 @@ def begin_call():
     _TREE_CALL.kept = {}
     _TREE_CALL.root = None
     _TREE_CALL.chains = 0.0
+    _TREE_CALL.chain_until = None  # that of the call before is long over
 
 
 def _tree_until():

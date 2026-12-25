@@ -130,6 +130,15 @@ class FilesSyntaxNodeScriptTest : FilesSyntaxScriptProject() {
     }
 
     @Test
+    fun `a rename leaves the entry of an object that no module exports as itself`() {
+        for (put in listOf("app.handlers = {", "let made; made = {", "globalThis.app = {", "exports.api = {")) {
+            write(SAVE, "function save(x) { return x; }", "const app = {};", put, "  save: (x) => save(x),", "};")
+            rename("save", SAVE, 1, "keep")
+            assertTrue(read(SAVE), "  save: (x) => keep(x)," in read(SAVE))
+        }
+    }
+
+    @Test
     fun `a file that takes long to read by tree is read by its lines`() {
         write(SAVE, "function save(x) { return x; }", "module.exports = { save };")
         val deep = "{ a: ".repeat(DEEP) + "1" + " }".repeat(DEEP)

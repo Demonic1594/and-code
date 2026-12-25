@@ -2743,6 +2743,8 @@ class _Rename:
         body of Python has for its own is told apart before (see _PythonNames)."""
         if self.kin not in ("python", "js") or not node.scope:
             return False
+        if self.kin == "js" and self.graph._server("SCRIPTS") is not None and self.graph._server("SCRIPTS").stands_alone(node):  # skipcq: PYL-W0212
+            return False
         if self.kin == "js" and not re.search(rf"\b(?:function\s*\*?|const|let|var|class)\s+{re.escape(self.name)}(?![\w$])", self._line_of(node)):
             return True
         model = self.graph._target_models().get(node.path) or self.models.get(node.path, {})  # skipcq: PYL-W0212
@@ -2752,7 +2754,9 @@ class _Rename:
         """(first line, last line) of the function that the renamed one is declared in, outside of which nothing can name
         it; None for one that is no function's own: a class's, a file's, an object's without a name."""
         line = self._line_of(self.target)
-        if self.kin == "js" and not any(s["k"] in self.graph.CLASS_KINDS and self.graph._label(s) == self.target.scope for s in model["syms"]):  # skipcq: PYL-W0212
+        scripts = self.graph._server("SCRIPTS") if self.kin == "js" else None  # skipcq: PYL-W0212
+        alone = scripts is not None and scripts.stands_alone(self.target)  # an interface may have the name of the function around it
+        if self.kin == "js" and (alone or not any(s["k"] in self.graph.CLASS_KINDS and self.graph._label(s) == self.target.scope for s in model["syms"])):  # skipcq: PYL-W0212
             return self._block_of(model)
         around = next((s for s in model["syms"] if s["k"] not in self.graph.CLASS_KINDS and self.graph._label(s) == self.target.scope), None)  # skipcq: PYL-W0212
         if around is None or not re.search(rf"\b(?:fun|def|function\s*\*?|const|let|var)\s+{re.escape(self.name)}\b", line):
@@ -4411,7 +4415,11 @@ class _Rename:
         return self._bodies[key]
 
     def _of_another_kind(self, site, nodes):
-        """OTHER for a value or a type of the name, which none of [nodes] is, and in a script for one that has its name from elsewhere."""
+        """OTHER for a value or a type of the name, which none of [nodes] is, and in a script for one that has its name from elsewhere; there EXACT too, for
+        what the blocks of the file say is one of them, a local of a function or what a namespace has."""
+        said = {self.graph._server("SCRIPTS").is_of_it(site, node) for node in nodes} if self.kin == "js" and "use" in site else {None}  # skipcq: PYL-W0212
+        if said != {None}:
+            return (EXACT, "") if True in said else (OTHER, "")
         if self.kin == "js" and "use" in site and not self.target.scope and not self.graph.keeps_its_name(site):
             return OTHER, ""
         return (OTHER, "") if "use" in site and all(self.graph._another_symbol(site, node) == OTHER for node in nodes) else None  # skipcq: PYL-W0212
@@ -5175,11 +5183,16 @@ class _Rename:
             return None
         return None if any(self.graph._is_subtype(declared, name, site["model"], self.target) for name in near) else (OTHER, "")  # skipcq: PYL-W0212
 
+    def _is_by_its_namespace(self, site):
+        """Whether the use [site] in a script is of what a namespace has, by the name of that: ``Tools.load()``."""
+        scripts = self.graph._server("SCRIPTS") if self.kin == "js" else None  # skipcq: PYL-W0212
+        return scripts is not None and site["receiver"] == self.target.scope.rpartition(".")[2] and scripts.stands_alone(self.target)
+
     def _unplaced(self, file, site):
         """The verdict on a use the graph ties to none of the definitions renamed: that it is another's, unless it comes
         from a module of the project that is not seen to have the name."""
         if self.kin not in ("python", "js") or self.target.scope:
-            return OTHER, ""
+            return (LIKELY, "") if self._is_by_its_namespace(site) else (OTHER, "")
         names = file.model.get("py" if self.kin == "python" else "js", {})
         first, *rest = (site["qualified"] or site["receiver"] or self.name).rstrip(".").split(".")
         entry = names.get(first if self.kin == "python" else site["receiver"] or self.name)

@@ -83,10 +83,16 @@ def _asked(weigh, *asked):
 
 def _read(path):
     """What the tree said of the file [path] for this module, or None where no tree reads it."""
+    if path not in _held("read"):
+        _graph()._check_time()  # skipcq: PYL-W0212
+    return _read_anyway(path)
+
+
+def _read_anyway(path):
+    """As _read, whether or not time is left for following names: for what the file itself says, which a rename must know."""
     known = _held("read")
     if path not in known:
         graph = _graph()
-        graph._check_time()  # skipcq: PYL-W0212
         language = graph._language(path)  # skipcq: PYL-W0212
         known[path] = _indexed(graph._reading(path, {"lang": language}, None)[0]) if language in LANGUAGES else None  # skipcq: PYL-W0212
     return known[path]
@@ -807,11 +813,10 @@ def level(site, candidate, peers):
 
 
 def is_brought(site):
-    """Whether the use [site] is of a name alone that its file takes from another module; so too where the time to tell is spent."""
-    try:
-        return _is_brought(site)  # by what is read of the file already: that takes none of the time for following names
-    except _graph()._TimeUp:  # skipcq: PYL-W0212
-        return True
+    """Whether the use [site] is of a name alone that its file takes from another module. As the other questions of a rename about one file, it takes none
+    of the time for following names."""
+    _read_anyway(site["path"])
+    return _is_brought(site)
 
 
 def _is_brought(site):
@@ -827,6 +832,26 @@ def _is_of_a_module(typed):
     return typed is not None and typed[0] == "mod"
 
 
+def stands_alone(node):
+    """Whether the definition [node] is one that its name alone means where it is known, in a function or a namespace, and no member; see is_brought."""
+    at, said = _place_of(node), _read_anyway(node.path)
+    return at is not None and said is not None and at in said["places"] and at not in said["holders"]
+
+
+def is_of_it(site, node):
+    """Whether the use [site] of a name alone means the definition [node], by the blocks of its file: False for a parameter or a local of the name, None
+    where the blocks do not say. See is_brought."""
+    path, (name, at, _, steps, _) = site["path"], site["use"]
+    said = _read_anyway(path)
+    if steps or said is None:
+        return None
+    rows = _row_of(path, at, name)  # a type and a value of one name go together
+    if path != node.path:
+        return False if any(row[3] != _FAR for row in rows) else None
+    mine = said["places"].get(_place_of(node))
+    return any(row[4] == "at" and row[2:4] == mine[2:4] for row in rows) if mine is not None else None
+
+
 def is_put_in(node):
     """Whether the definition [node] is an entry of an object literal."""
     return _is_a_member(node, "object")
@@ -838,12 +863,8 @@ def is_put_on(node):
 
 
 def _is_a_member(node, how):
-    """Whether the definition [node] is a member of an "object", or of a "value"; as the file is read already, this takes none of the time for following names."""
-    try:
-        at = _place_of(node)
-        said = _read(node.path) if at is not None else None
-    except _graph()._TimeUp:  # skipcq: PYL-W0212
-        return False
+    """Whether the definition [node] is a member of an "object", or of a "value"; see is_brought."""
+    at, said = _place_of(node), _read_anyway(node.path)
     holder = said["holders"].get(at, (None,))[0] if said else None
     if holder is None:
         return False
@@ -1000,8 +1021,9 @@ def _level(site, candidate, peers):
     if perhaps:
         return perhaps
     if found:
-        akin = 0 if how == "asked" else _akin(candidate.path, at, found)  # an entry of an object is one more of what overrides
-        return max(akin, 1) if more == _ADDED and _holder_of(candidate.path, at) is not None else akin
+        if more == _ADDED and _holder_of(candidate.path, at) is not None:
+            return 1  # no more than what is found itself, see _of_what_is_found
+        return 0 if how == "asked" else _akin(candidate.path, at, found)  # an entry of an object is one more of what overrides
     return _level_unsaid(site, candidate, at, peers, more, how)
 
 

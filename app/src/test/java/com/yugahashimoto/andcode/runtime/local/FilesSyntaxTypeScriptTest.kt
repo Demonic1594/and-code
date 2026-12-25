@@ -472,6 +472,23 @@ class FilesSyntaxTypeScriptTest : FilesSyntaxScriptProject() {
     }
 
     @Test
+    fun `what a list is made with stays listed beside what overrides it`() {
+        write(
+            STORE,
+            "export class Base { save(x: number) { return x; } }",
+            "export class Sub extends Base { save(x: number) { return x; } }",
+        )
+        write(
+            APP,
+            "import { Base } from './lib/store';",
+            "const all = [new Base()];",
+            "all[0].save(1);",
+            "for (const one of all) one.save(2);",
+        )
+        assertEquals(listOf("3: may call Base.save", "4: may call Base.save"), uses("Base.save", STORE, 1)[APP])
+    }
+
+    @Test
     fun `a value of which only a part is known is of no one class`() {
         write(
             LEGACY,
