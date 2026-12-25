@@ -265,8 +265,18 @@ class FilesRenameScriptTest : FilesScriptProject() {
     fun `an import that brings in two overloads is asked about, and a call of which nothing tells the type of what it is given`() {
         write("p/A.kt", "package p", "", "fun show(x: Int) = 1")
         write("p/B.kt", "package p", "", "fun show(x: String) = 2")
-        val calls = arrayOf("fun one() = show(\"a\")", "", "fun two() = show(3)", "", "fun three() = show(given())")
-        write("p/C.kt", "package q", "", "import p.show", "", *calls)
+        write(
+            "p/C.kt",
+            "package q",
+            "",
+            "import p.show",
+            "",
+            "fun one() = show(\"a\")",
+            "",
+            "fun two() = show(3)",
+            "",
+            "fun three() = show(given())",
+        )
 
         val reply = rename("show", "display", FILE to "p/A.kt")
 
