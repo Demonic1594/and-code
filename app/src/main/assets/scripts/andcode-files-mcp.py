@@ -860,6 +860,8 @@ def _ended(lines, _name, indent, begins, deep, number):
     return False
 
 
+# A comment that a line both begins and ends.
+_COMMENT_WITHIN = re.compile(r"/\*.*?\*/")
 # A companion object without a name, which defines nothing itself.
 _COMPANION = re.compile(r"\s*(?:\w+\s+)*companion\s+object\s*(?:[:{]|$)")
 
@@ -876,6 +878,8 @@ def _regex_symbols(text, language):
     for number, line in enumerate(lines, start=1):
         if gate is not None and not gate(line):
             continue
+        if "/*" in line:  # ``/* package */ class Buffer {``
+            line = _COMMENT_WITHIN.sub(lambda comment: " " * len(comment.group()), line)
         name, kind = _defined_on(line, patterns)
         indent = len(line) - len(line.lstrip())
         if name is None:

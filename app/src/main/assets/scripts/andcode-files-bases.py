@@ -149,9 +149,10 @@ class Bases:
 
     def names(self, node):
         """[(the words of a name, whether it is a base itself)] of the header of the class [node]."""
-        if node.key not in self._names:
-            self._names[node.key] = self._read_names(node)
-        return self._names[node.key]
+        key = node.key, node.line  # a file may have two of one name, each in a function of its own
+        if key not in self._names:
+            self._names[key] = self._read_names(node)
+        return self._names[key]
 
     def _read_names(self, node):
         lines = self.files.text_lines(self.files._read_text(node.path) or "")  # skipcq: PYL-W0212
@@ -174,8 +175,9 @@ class Bases:
     def of(self, node):
         """What the class [node] stands on: ({key: (class, how sure)}, the names that are the project's and not seen to be a
         class, the names of what is from elsewhere)."""
-        if node.key not in self._of:
-            self._of[node.key] = {}, set(), set()
+        key = node.key, node.line
+        if key not in self._of:
+            self._of[key] = {}, set(), set()
             found, unseen, elsewhere = {}, set(), set()
             for words, itself in self.names(node):
                 meant, ours = self.meant(node, words)
@@ -184,8 +186,8 @@ class Bases:
                         found[each.key] = each, max(sure if itself else UNSURE, found.get(each.key, (None, 0))[1])
                 if not meant and itself:
                     (unseen if ours else elsewhere).add(".".join(words) if words[-1] == node.name else words[-1])
-            self._of[node.key] = found, unseen, elsewhere - _KNOWN_ROOTS
-        return self._of[node.key]
+            self._of[key] = found, unseen, elsewhere - _KNOWN_ROOTS
+        return self._of[key]
 
     def meant(self, node, words, steps=0):
         """([(class, how sure)] that [words] are in the header of the class [node], whether they are the project's)."""

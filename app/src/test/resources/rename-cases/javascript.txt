@@ -2541,3 +2541,34 @@ export const run = (item: Session) => item.save(1);
 ???? asks about
 src/app.ts:3
 
+#### a label of the name is no use of a function
+$ {"symbol": "save", "file": "app.js"}
+---- app.js
+export function save(x) {
+  return x;
+}
+
+export function run(rows) {
+  save: for (const row of rows) {
+    for (const each of row) {
+      if (save(each)) break save;
+      if (each) continue save;
+    }
+  }
+  return rows ? save : save(1);
+}
+++++ app.js
+export function zzNew(x) {
+  return x;
+}
+
+export function run(rows) {
+  save: for (const row of rows) {
+    for (const each of row) {
+      if (zzNew(each)) break save;
+      if (each) continue save;
+    }
+  }
+  return rows ? zzNew : zzNew(1);
+}
+

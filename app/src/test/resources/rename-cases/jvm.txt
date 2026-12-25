@@ -4609,3 +4609,887 @@ private fun UsageStats(usage: SessionUsage) {
     }
 }
 
+#### a use that says which class around it is meant, from an object without a name and from a class inside
+$ {"symbol": "App.save", "file": "p/App.java"}
+---- p/App.java
+package p;
+
+import java.util.function.IntUnaryOperator;
+
+public class App extends Base {
+    int save(int x) {
+        return x;
+    }
+
+    Job job = new Job() {
+        public void go() {
+            App.this.save(1);
+            save(2);
+        }
+    };
+
+    class In extends Draft {
+        IntUnaryOperator all() {
+            save(App.this.save(3));
+            return App.this::save;
+        }
+
+        int above() {
+            return App.super.load();
+        }
+    }
+}
+---- p/Base.java
+package p;
+
+public class Base {
+    int load() {
+        return 0;
+    }
+}
+---- p/Draft.java
+package p;
+
+public class Draft {
+    int save(int x) {
+        return -x;
+    }
+}
+---- p/Job.java
+package p;
+
+public interface Job {
+    void go();
+}
+++++ p/App.java
+package p;
+
+import java.util.function.IntUnaryOperator;
+
+public class App extends Base {
+    int zzNew(int x) {
+        return x;
+    }
+
+    Job job = new Job() {
+        public void go() {
+            App.this.zzNew(1);
+            zzNew(2);
+        }
+    };
+
+    class In extends Draft {
+        IntUnaryOperator all() {
+            save(App.this.zzNew(3));
+            return App.this::zzNew;
+        }
+
+        int above() {
+            return App.super.load();
+        }
+    }
+}
+
+#### a method of Java without a body does not have that of the next one
+$ {"symbol": "App.save", "file": "p/App.java"}
+---- p/App.java
+package p;
+
+public abstract class App {
+    abstract int run(int a);
+
+    native int find(int a) throws IllegalStateException;
+
+    int save(int x) {
+        return x > 0 ? save(x - 1) : 0;
+    }
+
+    static class Sub extends App {
+        int run(int a) {
+            return save(a) + super.save(2) + this.save(3);
+        }
+    }
+}
+---- p/Mode.java
+package p;
+
+enum Mode {
+    ADD {
+        int run(int a) {
+            return save(a);
+        }
+    };
+
+    abstract int run(int a);
+
+    int save(int x) {
+        return x;
+    }
+}
+++++ p/App.java
+package p;
+
+public abstract class App {
+    abstract int run(int a);
+
+    native int find(int a) throws IllegalStateException;
+
+    int zzNew(int x) {
+        return x > 0 ? zzNew(x - 1) : 0;
+    }
+
+    static class Sub extends App {
+        int run(int a) {
+            return zzNew(a) + super.zzNew(2) + this.zzNew(3);
+        }
+    }
+}
+
+#### an object made of an interface has no method of a class that stands on it as well
+$ {"symbol": "Draft.save", "file": "p/Draft.java"}
+---- p/App.java
+package p;
+
+public class App {
+    int save(int x) {
+        return x;
+    }
+
+    Go field = new Go() {
+        @Override
+        public void go() {
+            save(1);
+        }
+    };
+
+    Go made() {
+        return new Go() {
+            public void go() {
+                save(2);
+            }
+        };
+    }
+
+    Draft kept = new Draft() {
+        int both() {
+            return save(3) + App.this.save(4);
+        }
+    };
+}
+---- p/Draft.java
+package p;
+
+public class Draft implements Go {
+    int save(int x) {
+        return -x;
+    }
+
+    public void go() {
+        save(9);
+    }
+}
+---- p/Go.java
+package p;
+
+public interface Go {
+    void go();
+}
+++++ p/App.java
+package p;
+
+public class App {
+    int save(int x) {
+        return x;
+    }
+
+    Go field = new Go() {
+        @Override
+        public void go() {
+            save(1);
+        }
+    };
+
+    Go made() {
+        return new Go() {
+            public void go() {
+                save(2);
+            }
+        };
+    }
+
+    Draft kept = new Draft() {
+        int both() {
+            return zzNew(3) + App.this.save(4);
+        }
+    };
+}
+++++ p/Draft.java
+package p;
+
+public class Draft implements Go {
+    int zzNew(int x) {
+        return -x;
+    }
+
+    public void go() {
+        zzNew(9);
+    }
+}
+
+#### what a class does not have from the one it stands on is not nearer
+$ {"symbol": "App.save", "file": "p/App.java"}
+---- p/App.java
+package p;
+
+public class App {
+    int save(int x) {
+        return x;
+    }
+
+    class Hidden extends Pri {
+        int run() {
+            return save(1);
+        }
+    }
+
+    class Far extends q.Other {
+        int run() {
+            return save(2);
+        }
+    }
+
+    class Stat implements Io {
+        public int run() {
+            return save(3);
+        }
+    }
+
+    Io io = new Io() {
+        public int run() {
+            return save(4);
+        }
+    };
+
+    class Near extends Open {
+        int run() {
+            return save(5);
+        }
+    }
+}
+---- p/Io.java
+package p;
+
+public interface Io {
+    int run();
+
+    static int save(int x) {
+        return -x;
+    }
+}
+---- p/Open.java
+package p;
+
+public class Open {
+    int save(int x) {
+        return -x;
+    }
+}
+---- p/Pri.java
+package p;
+
+public class Pri {
+    private int save(int x) {
+        return -x;
+    }
+
+    int own() {
+        return save(0);
+    }
+}
+---- q/Other.java
+package q;
+
+public class Other {
+    int save(int x) {
+        return -x;
+    }
+}
+++++ p/App.java
+package p;
+
+public class App {
+    int zzNew(int x) {
+        return x;
+    }
+
+    class Hidden extends Pri {
+        int run() {
+            return zzNew(1);
+        }
+    }
+
+    class Far extends q.Other {
+        int run() {
+            return zzNew(2);
+        }
+    }
+
+    class Stat implements Io {
+        public int run() {
+            return zzNew(3);
+        }
+    }
+
+    Io io = new Io() {
+        public int run() {
+            return zzNew(4);
+        }
+    };
+
+    class Near extends Open {
+        int run() {
+            return save(5);
+        }
+    }
+}
+
+#### a private method further up ties no classes together
+$ {"symbol": "A.save", "file": "p/A.java"}
+---- p/A.java
+package p;
+
+public class A extends Top {
+    public int save(int x) {
+        return x;
+    }
+
+    int f() {
+        return save(1);
+    }
+}
+---- p/B.java
+package p;
+
+public class B extends Top {
+    public int save(int x) {
+        return 2 * x;
+    }
+
+    int f(A a, B b) {
+        return a.save(1) + b.save(2) + save(3);
+    }
+}
+---- p/Top.java
+package p;
+
+public class Top {
+    private int save(int x) {
+        return -x;
+    }
+
+    int own() {
+        return save(0);
+    }
+}
+++++ p/A.java
+package p;
+
+public class A extends Top {
+    public int zzNew(int x) {
+        return x;
+    }
+
+    int f() {
+        return zzNew(1);
+    }
+}
+++++ p/B.java
+package p;
+
+public class B extends Top {
+    public int save(int x) {
+        return 2 * x;
+    }
+
+    int f(A a, B b) {
+        return a.zzNew(1) + b.save(2) + save(3);
+    }
+}
+
+#### a private function further up ties no classes of Kotlin together
+$ {"symbol": "A.save", "file": "p/A.kt"}
+---- p/A.kt
+package p
+
+class A : Top() {
+    fun save(x: Int) = x
+
+    fun f() = save(1)
+}
+---- p/B.kt
+package p
+
+class B : Top() {
+    fun save(x: Int) = 2 * x
+
+    fun f(a: A) = a.save(1) + save(2)
+}
+---- p/Top.kt
+package p
+
+open class Top {
+    private fun save(x: Int) = -x
+
+    fun own() = save(0)
+}
+++++ p/A.kt
+package p
+
+class A : Top() {
+    fun zzNew(x: Int) = x
+
+    fun f() = zzNew(1)
+}
+++++ p/B.kt
+package p
+
+class B : Top() {
+    fun save(x: Int) = 2 * x
+
+    fun f(a: A) = a.zzNew(1) + save(2)
+}
+
+#### what is private in the class that an extension or an object stands on is not nearer
+$ {"symbol": "App.save", "file": "p/App.kt"}
+---- p/App.kt
+package p
+
+class App {
+    fun save(x: Int) = x
+
+    fun Draft.extended() = save(2)
+
+    fun made() =
+        object : Draft() {
+            fun run() = save(3)
+        }
+
+    fun open(o: Open) = with(o) { save(4) }
+}
+---- p/Draft.kt
+package p
+
+open class Draft {
+    private fun save(x: Int) = -x
+
+    fun own() = save(0)
+}
+---- p/Open.kt
+package p
+
+class Open {
+    fun save(x: Int) = -x
+}
+++++ p/App.kt
+package p
+
+class App {
+    fun zzNew(x: Int) = x
+
+    fun Draft.extended() = zzNew(2)
+
+    fun made() =
+        object : Draft() {
+            fun run() = zzNew(3)
+        }
+
+    fun open(o: Open) = with(o) { save(4) }
+}
+
+#### a value of the name that no call can mean is not nearer
+$ {"symbol": "App.save", "file": "p/App.kt"}
+---- p/App.kt
+package p
+
+class App {
+    fun save(x: Int) = x
+
+    inner class Given(val save: Int) {
+        fun run() = save(1) + save
+    }
+
+    inner class Above : Row() {
+        fun run() = save(1) + save
+    }
+
+    fun Row.extended() = save(1) + save
+
+    fun parameter(save: Int) = save(save)
+}
+
+open class Row {
+    val save = 1
+}
+++++ p/App.kt
+package p
+
+class App {
+    fun zzNew(x: Int) = x
+
+    inner class Given(val save: Int) {
+        fun run() = zzNew(1) + save
+    }
+
+    inner class Above : Row() {
+        fun run() = zzNew(1) + save
+    }
+
+    fun Row.extended() = zzNew(1) + save
+
+    fun parameter(save: Int) = zzNew(save)
+}
+
+open class Row {
+    val save = 1
+}
+
+#### the method of an object without a name in a field takes the one of the interface along
+$ {"symbol": "go", "file": "p/App.java", "line": 8}
+---- p/App.java
+package p;
+
+public class App {
+    public void go() {
+    }
+
+    Job job = new Job() {
+        public void go() {
+        }
+    };
+
+    void f() {
+        job.go();
+        go();
+    }
+}
+---- p/Job.java
+package p;
+
+public interface Job {
+    void go();
+}
+++++ p/App.java
+package p;
+
+public class App {
+    public void go() {
+    }
+
+    Job job = new Job() {
+        public void zzNew() {
+        }
+    };
+
+    void f() {
+        job.zzNew();
+        go();
+    }
+}
+++++ p/Job.java
+package p;
+
+public interface Job {
+    void zzNew();
+}
+
+#### a constant is of the class that it is declared as, or of its enum
+$ {"symbol": "Mode.save", "file": "p/Mode.java"}
+---- p/App.java
+package p;
+
+import static p.Mode.FAST;
+
+public class App {
+    static final App INSTANCE = new App();
+    static final Mode MODE = Mode.SLOW;
+
+    int save(int x) {
+        return x;
+    }
+
+    int f() {
+        return INSTANCE.save(1) + App.INSTANCE.save(2) + MODE.save(3) + FAST.save(4) + Mode.SLOW.save(5);
+    }
+}
+---- p/Mode.java
+package p;
+
+public enum Mode {
+    FAST,
+    SLOW;
+
+    int save(int x) {
+        return x;
+    }
+
+    static int f() {
+        return FAST.save(1) + SLOW.save(2);
+    }
+}
+++++ p/App.java
+package p;
+
+import static p.Mode.FAST;
+
+public class App {
+    static final App INSTANCE = new App();
+    static final Mode MODE = Mode.SLOW;
+
+    int save(int x) {
+        return x;
+    }
+
+    int f() {
+        return INSTANCE.save(1) + App.INSTANCE.save(2) + MODE.zzNew(3) + FAST.zzNew(4) + Mode.SLOW.zzNew(5);
+    }
+}
+++++ p/Mode.java
+package p;
+
+public enum Mode {
+    FAST,
+    SLOW;
+
+    int zzNew(int x) {
+        return x;
+    }
+
+    static int f() {
+        return FAST.zzNew(1) + SLOW.zzNew(2);
+    }
+}
+
+#### two functions that each have a class of one name
+$ {"symbol": "App.save", "file": "p/App.java"}
+---- p/App.java
+package p;
+
+public class App {
+    int save(int x) {
+        return x;
+    }
+
+    void one() {
+        class Local extends Draft {
+            int run() {
+                return save(1);
+            }
+        }
+        new Local().run();
+    }
+
+    void two() {
+        class Local {
+            int run() {
+                return save(2);
+            }
+        }
+        new Local().run();
+    }
+}
+---- p/Draft.java
+package p;
+
+public class Draft {
+    int save(int x) {
+        return -x;
+    }
+}
+++++ p/App.java
+package p;
+
+public class App {
+    int zzNew(int x) {
+        return x;
+    }
+
+    void one() {
+        class Local extends Draft {
+            int run() {
+                return save(1);
+            }
+        }
+        new Local().run();
+    }
+
+    void two() {
+        class Local {
+            int run() {
+                return zzNew(2);
+            }
+        }
+        new Local().run();
+    }
+}
+
+#### a function at the top of a file comes after what the class around the call has
+$ {"symbol": "save", "file": "p/Top.kt"}
+---- p/App.kt
+package p
+
+class App : Draft() {
+    fun f() = save(1)
+
+    fun g() = p.save(2)
+}
+
+class Alone {
+    fun f() = save(3)
+}
+
+fun Draft.extended() = save(4)
+
+fun made() =
+    object : Draft() {
+        fun f() = save(5)
+    }
+---- p/Draft.kt
+package p
+
+open class Draft {
+    fun save(x: Int) = -x
+}
+---- p/Top.kt
+package p
+
+fun save(x: Int) = x
+++++ p/App.kt
+package p
+
+class App : Draft() {
+    fun f() = save(1)
+
+    fun g() = p.zzNew(2)
+}
+
+class Alone {
+    fun f() = zzNew(3)
+}
+
+fun Draft.extended() = save(4)
+
+fun made() =
+    object : Draft() {
+        fun f() = save(5)
+    }
+++++ p/Top.kt
+package p
+
+fun zzNew(x: Int) = x
+
+#### a method taken from what is no name
+$ {"symbol": "App.save", "file": "p/App.java"}
+---- p/App.java
+package p;
+
+import java.util.function.IntUnaryOperator;
+
+public class App {
+    int save(int x) {
+        return x;
+    }
+
+    IntUnaryOperator of(Object o) {
+        return ((App) o)::save;
+    }
+}
+---- p/Other.java
+package p;
+
+public class Other {
+    int save(int x) {
+        return -x;
+    }
+}
+???? asks about
+p/App.java:11
+
+#### a class with a comment before its head
+$ {"symbol": "App.save", "file": "p/App.java"}
+---- p/App.java
+package p;
+
+/* package */ abstract class App {
+    int save(int x) {
+        return x;
+    }
+
+    int run() {
+        return save(1);
+    }
+}
+---- p/Sub.java
+package p;
+
+/* package */ class Sub extends App {
+    int run() {
+        return save(1) + super.save(2);
+    }
+
+    static /* test */ class In extends App {
+        int run() {
+            return save(1);
+        }
+    }
+}
+---- p/Other.java
+package p;
+
+/* package */ final class Other {
+    int save(int x) {
+        return -x;
+    }
+
+    int run(App a) {
+        return save(1) + a.save(2);
+    }
+}
+++++ p/App.java
+package p;
+
+/* package */ abstract class App {
+    int zzNew(int x) {
+        return x;
+    }
+
+    int run() {
+        return zzNew(1);
+    }
+}
+++++ p/Sub.java
+package p;
+
+/* package */ class Sub extends App {
+    int run() {
+        return zzNew(1) + super.zzNew(2);
+    }
+
+    static /* test */ class In extends App {
+        int run() {
+            return zzNew(1);
+        }
+    }
+}
+++++ p/Other.java
+package p;
+
+/* package */ final class Other {
+    int save(int x) {
+        return -x;
+    }
+
+    int run(App a) {
+        return save(1) + a.zzNew(2);
+    }
+}
+

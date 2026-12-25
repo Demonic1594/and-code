@@ -62,7 +62,7 @@ import threading
 import time
 from pathlib import Path
 
-MODEL_VERSION = 18
+MODEL_VERSION = 19
 VALUE_KINDS = {"property", "variable"}  # definitions that are no node of a call graph: nothing calls them
 TREE_BUDGET_S = 2.0  # what one tool call spends on files not yet read by tree before the rest answer by line pattern
 # What one tool call besides spends on reading the files that define the names it resolves (andcode-files-syntax.py,
@@ -250,9 +250,10 @@ def without_comments(text, lang):
     return _token_regex(lang).sub(lambda match: re.sub(r"[^\n]", " ", match.group(0)) if match.group(0)[0] == "/" else match.group(0), text)
 
 
-def _assign_ends(symbols, lines, pairs, lang):
-    """Fills each symbol's last line: its brace block in brace languages, else its indented body."""
-    starts, bare = sorted({s["s"] for s in symbols}), None
+def _assign_ends(symbols, lines, pairs, lang, masked):
+    """Fills each symbol's last line: its brace block in brace languages, else its indented body. [masked] is the text with its comments
+    and strings blank."""
+    starts, bare, code = sorted({s["s"] for s in symbols}), None, masked.split("\n") if lang in C_LIKE else ()
     for symbol in symbols:
         if symbol.get("e"):
             continue
@@ -264,8 +265,20 @@ def _assign_ends(symbols, lines, pairs, lang):
                 continue
         later = starts[bisect.bisect_right(starts, start) :]
         bound = later[0] if later else len(lines) + 1
-        end = _end_of_block(lines, pairs, start, bound, lang) if lang in C_LIKE else None
+        end = _end_of_block(lines, pairs, start, bound, lang) if lang in C_LIKE and not _has_no_block(code, start) else None
         symbol["e"] = max(_indented_end(lines, start) if end is None else end, start)
+
+
+def _has_no_block(code, start):
+    """Whether what line [start] of [code] declares ends before any brace, ``abstract void run();``: the next one is of something else."""
+    depth = 0
+    for line in code[start - 1 : start + 7]:
+        for sign in re.findall(r"[()\[\]{};]", line):
+            if sign in "()[]":
+                depth += 1 if sign in "([" else -1
+            elif depth <= 0:
+                return sign == ";"
+    return False
 
 
 def _end_of_block(lines, pairs, start, bound, lang):
@@ -672,7 +685,7 @@ def _extra_methods(masked, lang, syms, lines, pairs):
         scope = f"{owner['sc']}.{owner['n']}" if owner["sc"] else owner["n"]
         added.append({"n": name, "k": "method", "s": number, "e": None, "sc": scope})
     if added:
-        _assign_ends(added, lines, pairs, lang)
+        _assign_ends(added, lines, pairs, lang, masked)
         syms.extend(added)
         syms.sort(key=lambda s: s["s"])
 
@@ -905,7 +918,7 @@ def _build_model(text, lang, symbols):
         if s.get("companion"):
             compact["cp"] = s["companion"]  # a member of a Kotlin companion object: reached as Outer.member as well
         (values if s["kind"] in VALUE_KINDS else syms).append(compact)
-    _assign_ends(syms, lines, pairs, lang)
+    _assign_ends(syms, lines, pairs, lang, masked)
     _extra_methods(masked, lang, syms, lines, pairs)
     model = {"v": MODEL_VERSION, "lang": lang, "syms": syms, "quiet": quiet, "vars": _vars(flat, lang), "sup": _supers(flat, lang)}
     if values:
@@ -3674,6 +3687,8 @@ def _claims(path, reading, offset, name):
             continue
         typed = _receiver_here(path, reading, start, kind)
         rows = None if typed is None else _claimed_at(typed, reading, start, kind, offset, name, outside)
+        if rows and kind in ("extension", "lambda"):
+            rows = _seen_from(rows, path, offset)
         if rows == [] and _written_for_a_type(path, name):
             rows = None  # a value written for the type of this one comes before what is further out
         if rows != []:
@@ -3689,6 +3704,31 @@ def _claimed_at(typed, reading, start, kind, offset, name, outside):
         return _before_instance(typed, reading, start, offset, name, bare == start)
     rows = _members(typed, name, "members" if kind == "extension" else "outside" if outside else "all")
     return None if rows == [] and not outside and _checked(reading, start, offset) else rows
+
+
+def _seen_from(rows, path, offset):
+    """Those of the members [rows], of a class whose object the byte [offset] of the file [path] stands in the code for, that can be meant there: what
+    is private in a class is only in that itself. None where one of them is for the classes below it alone, and that is not one."""
+    seen = []
+    for row in rows:
+        marks = row[2][9].split(",")
+        if "private" in marks or "protected" in marks:
+            if not _is_in_its_class(row, path, offset):
+                if "protected" in marks:
+                    return None
+                continue
+        seen.append(row)
+    return seen
+
+
+def _is_in_its_class(row, path, offset):
+    """Whether the byte [offset] of the file [path] stands in the class that declares the member [row], or for a companion's in the one around that."""
+    reading = _file_read(row[0])[1]
+    nesting = _nesting(reading)
+    owner = nesting[row[1]]
+    if owner is not None and "companion" in reading["def"][owner][9].split(","):
+        owner = nesting[owner]
+    return row[0] == path and (owner is None or owner <= offset <= reading["def"][owner][3])
 
 
 def _bare_part(reading, start, offset):
