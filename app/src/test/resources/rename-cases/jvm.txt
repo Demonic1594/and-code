@@ -5655,6 +5655,12 @@ class Two : Hidden() {
 
     fun f() = save(7) + save(8, 9)
 }
+
+class Many {
+    fun save(vararg x: Int) = x.size
+
+    fun f() = save(10) + save(x = 11) + save(x = intArrayOf(12)) + save(*intArrayOf(13))
+}
 ++++ p/App.kt
 package p
 
@@ -5698,6 +5704,12 @@ class Two : Hidden() {
     fun save(x: Int, y: Int) = x + y
 
     fun f() = save(7) + save(8, 9)
+}
+
+class Many {
+    fun save(vararg x: Int) = x.size
+
+    fun f() = save(10) + zzNew(x = 11) + save(x = intArrayOf(12)) + save(*intArrayOf(13))
 }
 
 #### Kotlin: what a block runs on, or a class inside stands on, has one that takes something else or cannot be seen

@@ -2821,6 +2821,7 @@ _KOTLIN_ABOVE = {**{each: {"Number", "Comparable"} for each in _KOTLIN_NUMBERS},
 _KOTLIN_HOLDERS = {f"{kind}{each}" for each in ("List", "Set", "Map", "Collection") for kind in ("", "Mutable")} | {"Array", "Sequence", "Iterable"}
 _KOTLIN_KNOWN = _KOTLIN_ABOVE.keys() | _KOTLIN_HOLDERS | {"CharSequence", "Number", "Comparable", "Unit"}  # the types that no class of a project is one of
 _JAVA_PLAIN = {"int": "Int", "long": "Long", "short": "Short", "byte": "Byte", "float": "Float", "double": "Double", "boolean": "Boolean", "char": "Char", "Integer": "Int", "Character": "Char", "Object": "Any"}
+_KOTLIN_GIVEN = r"(?:<[\w\s,.?<>]*>)?\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"  # what a function is given, up to the end
 _KOTLIN_WRITTEN = (  # (what a value is written as, its type; "whole" for a number that may be of any type of whole ones)
     (re.compile(r"-?\s*(?:0[xXbB])?\d[\d_a-fA-F]*"), "whole"),
     (re.compile(r"-?\s*(?:0[xXbB])?\d[\d_a-fA-F]*L"), "Long"),
@@ -2831,6 +2832,10 @@ _KOTLIN_WRITTEN = (  # (what a value is written as, its type; "whole" for a numb
     (re.compile(r"true|false"), "Boolean"),
     (re.compile(r"null"), "null"),
     (re.compile(r"\{.*\}?|(?:[\w.]+)?::\w+", re.DOTALL), "->"),
+    (re.compile(rf"[a-z]*[aA]rrayOf{_KOTLIN_GIVEN}"), "Array"),
+    (re.compile(rf"(?:mutableL|l)istOf{_KOTLIN_GIVEN}|emptyList\(\)"), "List"),
+    (re.compile(rf"(?:mutableS|s)etOf{_KOTLIN_GIVEN}|emptySet\(\)"), "Set"),
+    (re.compile(rf"(?:mutableM|m)apOf{_KOTLIN_GIVEN}|emptyMap\(\)"), "Map"),
 )
 
 
@@ -3267,7 +3272,10 @@ class _KotlinCalls:
         places = self._places(given, asked, node.lang)
         if places is None or any(where not in places and not left_out and not many for where, (_, _, left_out, many) in enumerate(asked)):
             return OTHER
-        return min((self._is_of(file, at, value, asked[where][1]) if typed else UNSURE for where, (_, value) in zip(places, given)), default=EXACT)
+        if any(value.startswith("*") and not asked[where][3] for where, (_, value) in zip(places, given)):  # ``save(*all)``
+            return OTHER
+        kinds = [f"Array<{asked[where][1]}>" if asked[where][3] and name not in ("", "{") else asked[where][1] for where, (name, _) in zip(places, given)]
+        return min((self._is_of(file, at, value, kind) if typed else UNSURE for kind, (_, value) in zip(kinds, given)), default=EXACT)
 
     @staticmethod
     def _places(given, asked, lang):

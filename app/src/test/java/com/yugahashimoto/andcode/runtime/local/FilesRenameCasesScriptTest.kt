@@ -60,9 +60,14 @@ class FilesRenameCasesScriptTest : FilesScriptProject() {
         }
     }
 
+    /**
+     * Runs each case of [group], of which there are [count]. With no [time] for looking up what is around a name, the tool
+     * may ask about any of them, with nothing written, and has to be right about the others.
+     */
     private fun check(
         group: String,
         count: Int,
+        time: Boolean = true,
     ) {
         val cases = cases(group)
         assertEquals("the cases of $group", count, cases.size)
@@ -81,6 +86,7 @@ class FilesRenameCasesScriptTest : FilesScriptProject() {
                 python(
                     "import json",
                     "calls = json.load(open(r'''${requests.canonicalPath}''', encoding='utf-8'))",
+                    if (time) "" else "m.MODULES['andcode_files_graph'].CHAIN_BUDGET_S = 0",
                     "def reply(call):",
                     "    os.chdir(call['arguments']['path'])",
                     "    said = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': call})",
@@ -92,7 +98,8 @@ class FilesRenameCasesScriptTest : FilesScriptProject() {
         val wrong =
             cases.indices.mapNotNull { number ->
                 val reply = replies.getString(number)
-                val faults = faults(cases[number], roots[number], reply)
+                val asksOnly = !time && reply.startsWith("Nothing was written")
+                val faults = if (asksOnly) emptyList() else faults(cases[number], roots[number], reply)
                 if (faults.isEmpty()) null else "${cases[number].name}: ${faults.joinToString()}\n$reply"
             }
         assertTrue(wrong.joinToString("\n\n"), wrong.isEmpty())
@@ -106,6 +113,9 @@ class FilesRenameCasesScriptTest : FilesScriptProject() {
 
     @Test
     fun `Kotlin and Java`() = check("jvm", count = 148)
+
+    @Test
+    fun `Kotlin and Java where there is no time to look up what is around a name`() = check("jvm", count = 148, time = false)
 
     @Test
     fun `Go`() = check("go", count = 7)
