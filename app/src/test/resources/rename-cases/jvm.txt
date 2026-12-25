@@ -6105,3 +6105,131 @@ public class App extends Base {
         return a.zzNew(3);
     }
 }
+
+#### Kotlin: what is protected is called on an object of one's own class, and not on one of the class above
+$ {"symbol": "Draft.save", "file": "p/Draft.kt", "line": 4}
+---- p/Draft.kt
+package p
+
+abstract class Draft {
+    protected fun save(x: Int): Int = x
+
+    fun own(d: Draft) = with(d) { save(1) }
+}
+
+fun Draft.save(x: Int): Int = -x
+---- p/App.kt
+package p
+
+open class App : Draft() {
+    fun f(d: Draft, a: App, b: Sub) = with(d) { save(2) } + with(a) { save(3) } + with(b) { save(4) }
+
+    fun g(d: Draft, a: App) = d.save(5) + a.save(6) + d.run { save(7) } + save(8)
+
+    inner class Part {
+        fun h(d: Draft, a: App) = with(d) { save(9) } + with(a) { save(10) }
+    }
+}
+
+class Sub : App()
+++++ p/Draft.kt
+package p
+
+abstract class Draft {
+    protected fun zzNew(x: Int): Int = x
+
+    fun own(d: Draft) = with(d) { zzNew(1) }
+}
+
+fun Draft.save(x: Int): Int = -x
+++++ p/App.kt
+package p
+
+open class App : Draft() {
+    fun f(d: Draft, a: App, b: Sub) = with(d) { save(2) } + with(a) { zzNew(3) } + with(b) { zzNew(4) }
+
+    fun g(d: Draft, a: App) = d.save(5) + a.zzNew(6) + d.run { save(7) } + zzNew(8)
+
+    inner class Part {
+        fun h(d: Draft, a: App) = with(d) { save(9) } + with(a) { zzNew(10) }
+    }
+}
+
+class Sub : App()
+
+#### Kotlin: an extension of another package is meant only where the file imports it
+$ {"symbol": "App.save", "file": "p/App.kt"}
+---- p/App.kt
+package p
+
+open class App {
+    fun save(x: Int): Int = x
+
+    fun f(d: Draft) = with(d) { save(1) }
+}
+
+class Draft
+---- p/Alias.kt
+package p
+
+import q.save as keep
+
+class Alias : App() {
+    fun k(d: Draft) = with(d) { save(6) + keep(7) }
+}
+---- p/Near.kt
+package p
+
+import q.save
+
+class Near : App() {
+    fun g(d: Draft) = with(d) { save(2) } + save(3)
+}
+---- p/Star.kt
+package p
+
+import q.*
+
+class Star : App() {
+    fun h(d: Draft) = with(d) { save(4) } + save(5)
+}
+---- q/Ways.kt
+package q
+
+import p.Draft
+
+fun Draft.save(x: Int): Int = x * 10
+++++ p/App.kt
+package p
+
+open class App {
+    fun zzNew(x: Int): Int = x
+
+    fun f(d: Draft) = with(d) { zzNew(1) }
+}
+
+class Draft
+++++ p/Alias.kt
+package p
+
+import q.save as keep
+
+class Alias : App() {
+    fun k(d: Draft) = with(d) { zzNew(6) + keep(7) }
+}
+++++ p/Near.kt
+package p
+
+import q.save
+
+class Near : App() {
+    fun g(d: Draft) = with(d) { save(2) } + zzNew(3)
+}
+++++ p/Star.kt
+package p
+
+import q.*
+
+class Star : App() {
+    fun h(d: Draft) = with(d) { save(4) } + zzNew(5)
+}

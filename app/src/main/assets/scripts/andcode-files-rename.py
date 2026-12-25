@@ -2919,7 +2919,7 @@ class _KotlinCalls:
         if given is None:
             return None
         if around is None:
-            return (OTHER, "") if self._is_on_an_object(file, at) or self._takes_another(file, at, given) else None
+            return (OTHER, "") if self._is_of_another(file, site, at, given) else None
         groups = self._as_far_as_known(around)
         meant, told = self._meant(file, at, given, groups, False)
         if not told or len({self._ours(node) for node, _ in meant}) > 1:
@@ -2932,11 +2932,24 @@ class _KotlinCalls:
         others = [self.rename._at(node) for node, _ in meant if self._ours(node) != EXACT]  # skipcq: PYL-W0212
         return UNSURE, f"it may as well be the one of {others[0]}"
 
+    def _is_of_another(self, file, site, at, given):
+        """Whether the call [site] at [at] of [file], which is on a value and is [given] that, surely means none of what is renamed."""
+        return self._is_on_an_object(file, at) or self._takes_another(file, at, given) or self._cannot_see_it(file, site, at, given)
+
     def _takes_another(self, file, at, given):
         """Whether what is [given] to the call at [at] of [file] surely fits none of the functions that are renamed, and does fit another."""
         nodes = [*self.family.nodes, *self.rename.rivals]
         fits = {self._ours(node) != OTHER for node in nodes if self._takes(file, at, given, node, True) != OTHER}
         return fits == {False}
+
+    def _cannot_see_it(self, file, site, at, given):
+        """Whether the call [site] at [at] of [file] is on a value of a class on which none of what is renamed can be seen from there, so that it is of an
+        extension that takes what is [given] to it."""
+        if not any(self._ours(node) == OTHER and self._takes(file, at, given, node, True) != OTHER for node in self._extending):
+            return False
+        kind = self._type_of(file, at, site["receiver"] or "")
+        classes = self.family.meant(kind, file.path) if kind and re.fullmatch(r"\w+", kind) else []
+        return len(classes) == 1 and not any(self._is_seen(file, at, node, classes[0][0]) for node in self.family.nodes)
 
     @staticmethod
     def _as_far_as_known(around):
@@ -3102,7 +3115,7 @@ class _KotlinCalls:
             return
         if how == "" or how == "none" and keyword == "object":
             yield self._seen(file, at, self._members(node, (file.path, opened), above))
-            yield self._extensions(file, at, {_name_at(file, opened), *(each.name for each, _ in above)})
+            yield self._extensions(file, at, {_name_at(file, opened): node, **{each.name: each for each, _ in above}})
         yield self._of_companions(file, at, file, opened, EXACT)
         for up, sure in above:
             if up.lang == "kotlin":
@@ -3129,15 +3142,15 @@ class _KotlinCalls:
             yield None
             return
         yield own + [each for members, _ in of_each for each in members]
-        yield self._extensions(file, at, {words[-1] for words in named}.union(*(names for _, names in of_each)))
+        yield self._extensions(file, at, {words[-1]: None for words in named} | {name: each for _, names in of_each for name, each in names.items()})
 
     def _of_the_class(self, file, at, node, sure, outside):
         """([(definition, how sure)] of what the class [node], which is as [sure] the one meant, has of the name and can be seen from the place [at] of
-        [file], [outside] of it or not; the names of it and of what it stands on); None where that is not known."""
+        [file], [outside] of it or not; {name: class} of it and of what it stands on); None where that is not known."""
         opened = self._file(node).kotlin_class_of(node) if node.lang == "kotlin" else node.label
         above = self._above(self._file(node), opened, node)
-        members = None if above is None else self._seen(file, at, self._members(node, (node.path, opened), above), outside)
-        return None if members is None else ([(each, min(sure, there)) for each, there in members], {node.name, *(up.name for up, _ in above)})
+        members = None if above is None else self._seen(file, at, self._members(node, (node.path, opened), above), node if outside else None)
+        return None if members is None else ([(each, min(sure, there)) for each, there in members], {node.name: node, **{up.name: up for up, _ in above}})
 
     def _run_on(self, file, site, block):
         """[(class, how sure)] of what the [block] of Kotlin runs on, see _File.blocks_around: () for one that runs on nothing, (its name,) for a plain type
@@ -3162,8 +3175,7 @@ class _KotlinCalls:
     def _at_the_top(self, file, at):
         """The functions at the top of a file that the place [at] of [file] can mean, and those it imports: by their names, of its package, and with all
         of another."""
-        name = self.rename.name
-        brought = [(fq.split("."), wildcard) for fq, alias, wildcard in file.model.get("imp", []) if wildcard or (alias or fq.rpartition(".")[2]) == name]
+        name, brought = self.rename.name, self._brought(file)
         by_name = [self._imported(parts) for parts, wildcard in brought if not wildcard]
         if None in by_name:
             yield None
@@ -3171,7 +3183,7 @@ class _KotlinCalls:
         yield [each for some in by_name for each in some]
         yield [(node, EXACT) for node in self._beside(file)]
         yield [each for parts, wildcard in brought if wildcard for each in self._imported([*parts, name]) or ()]
-        yield self._extensions(file, at, set())
+        yield self._extensions(file, at, {})
 
     def _beside(self, file):
         """The functions of the package of [file] at the top of a file, but for those that are another file's own."""
@@ -3221,12 +3233,13 @@ class _KotlinCalls:
         """The functions that stand straight in the class of [path] whose brace is at [opened], none for one without a body."""
         return self._at.get((path, opened), ()) if opened != -1 else ()
 
-    def _seen(self, file, at, members, outside=False):
-        """Those of the [members] that can be seen from the place [at] of [file], [outside] of the class or not; None for None."""
-        return None if members is None else [(node, sure) for node, sure in members if self._is_seen(file, at, node, outside)]
+    def _seen(self, file, at, members, on=None):
+        """Those of the [members] that can be seen from the place [at] of [file], [on] an object of that class or on the one the code runs on; None for
+        None."""
+        return None if members is None else [(node, sure) for node, sure in members if self._is_seen(file, at, node, on)]
 
-    def _is_seen(self, file, at, node, outside):
-        """Whether the definition [node] of a class can be seen from the place [at] of [file], on an object of it from [outside] or not."""
+    def _is_seen(self, file, at, node, on):
+        """Whether the definition [node] of a class can be seen from the place [at] of [file], see _seen."""
         head = self.family._head(node.path, node.line)  # skipcq: PYL-W0212
         hidden = re.search(r"\b(private|protected)\b", head)
         if hidden is None:
@@ -3234,7 +3247,7 @@ class _KotlinCalls:
         if node.lang != "kotlin":
             return hidden.group(1) == "protected"
         within = file.path == node.path and self._holds_it(file, at, self._home(node)[1])
-        return within or hidden.group(1) == "protected" and (not outside or self._is_below(file, at, node))
+        return within or hidden.group(1) == "protected" and (on is None or self._is_below(file, at, node, on))
 
     @staticmethod
     def _holds_it(file, at, opened):
@@ -3243,24 +3256,53 @@ class _KotlinCalls:
         first = file.kotlin_classes[opened][0][0] if opened in file.kotlin_classes else opened  # a class can see what is its own in its head too
         return first < at < file.closed_at(opened)
 
-    def _is_below(self, file, at, node):
-        """Whether the place [at] of [file] is in a class that stands on the one which declares [node]."""
+    def _is_below(self, file, at, node, on):
+        """Whether the place [at] of [file] is in a class that stands on the one which declares [node], and the class [on] is that class or stands on it: what
+        is protected can be called on an object of one's own class, not on any of the one above."""
+        own = {(each.path, each.label) for each in (on, *(up for up, _ in self.family.above(on)[0]))}
         around = [self._class_at(file, where) for kind, where, _ in file.kotlin_scopes(at) if kind == "class" and where >= 0]
-        return any((up.path, up.label) == (node.path, node.scope) for each in around if each is not None for up, _ in self.family.above(each)[0])
+        around = [each for each in around if each is not None and (each.path, each.label) in own]
+        return any((up.path, up.label) == (node.path, node.scope) for each in around for up, _ in self.family.above(each)[0])
 
-    def _extensions(self, file, at, names):
-        """The extensions of the name that are written for one of the classes called [names], or for any, as the place [at] of [file] can mean them."""
+    def _extensions(self, file, at, classes):
+        """The extensions of the name that are written for one of the [classes], {name: the class, None for one that is not of the project}, or for any, as
+        the place [at] of [file] can mean them."""
         found = []
         for node in self._extending:
             place = self._place(node)
             words = _runs_its_code_on(self._file(node).masked[self._file(node).starts[node.line - 1] : place] + self.rename.name + "(")
-            if words is not None and words[-1] not in names and words[-1] != "Any" and not self._is_open(words[-1]):
+            if words is not None and words[-1] not in classes and words[-1] != "Any" and not self._is_open(words[-1]):
                 continue
-            around = self._file(node).brackets.around(place)
-            here = node.path == file.path and (around < 0 or self._holds_it(file, at, around))
-            if here or not node.scope and not self.family.is_private(node):
-                found.append((node, EXACT if here and words is not None and words[-1] in names else UNSURE))
+            here = self._is_here(file, at, node, place)
+            if here or not self.family.is_private(node) and (node.scope or self._is_brought(file, node)):
+                exactly = words is not None and words[-1] in classes
+                sure = exactly and (here or not node.scope and self._is_the_class(words, node.path, classes[words[-1]]))
+                found.append((node, EXACT if sure else UNSURE))
         return found
+
+    def _is_here(self, file, at, node, place):
+        """Whether the extension [node], which is declared at [place] in its file, stands at the top of [file] or in a class around [at]."""
+        around = self._file(node).brackets.around(place)
+        return node.path == file.path and (around < 0 or self._holds_it(file, at, around))
+
+    def _brought(self, file):
+        """[(the words of an import of Kotlin that may bring the name into [file], whether it takes all that is there)]."""
+        said = file.model.get("imp", [])
+        return [(fq.split("."), wildcard) for fq, alias, wildcard in said if wildcard or (alias or fq.rpartition(".")[2]) == self.rename.name]
+
+    def _is_brought(self, file, node):
+        """Whether [file] knows what [node] defines at the top of another file by its name alone: it is of the same package, or imported."""
+        package = self.rename._package(node)  # skipcq: PYL-W0212
+        if package == file.model.get("pkg", ""):
+            return True
+        return any(".".join(parts if wildcard else parts[:-1]) == package for parts, wildcard in self._brought(file))
+
+    def _is_the_class(self, words, path, node):
+        """Whether the type written as [words] in [path] is the class [node] and no other of the name, or for None a type of Kotlin's own."""
+        if node is None:
+            return words[-1] in _KOTLIN_ABOVE and not self._is_a_class(words[-1])
+        meant = self.family.meant(".".join(words), path)
+        return [(each.path, each.line) for each, sure in meant if sure == EXACT] == [(node.path, node.line)] and len(meant) == 1
 
     # -- whether one takes what it is given
 
