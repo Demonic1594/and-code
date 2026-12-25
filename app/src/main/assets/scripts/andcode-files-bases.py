@@ -149,9 +149,10 @@ class Bases:
 
     def names(self, node):
         """[(the words of a name, whether it is a base itself)] of the header of the class [node]."""
-        if node.key not in self._names:
-            self._names[node.key] = self._read_names(node)
-        return self._names[node.key]
+        key = node.key, node.line  # a file may have two of one name, each in a function of its own
+        if key not in self._names:
+            self._names[key] = self._read_names(node)
+        return self._names[key]
 
     def _read_names(self, node):
         lines = self.files.text_lines(self.files._read_text(node.path) or "")  # skipcq: PYL-W0212
@@ -174,8 +175,9 @@ class Bases:
     def of(self, node):
         """What the class [node] stands on: ({key: (class, how sure)}, the names that are the project's and not seen to be a
         class, the names of what is from elsewhere)."""
-        if node.key not in self._of:
-            self._of[node.key] = {}, set(), set()
+        key = node.key, node.line
+        if key not in self._of:
+            self._of[key] = {}, set(), set()
             found, unseen, elsewhere = {}, set(), set()
             for words, itself in self.names(node):
                 meant, ours = self.meant(node, words)
@@ -184,8 +186,8 @@ class Bases:
                         found[each.key] = each, max(sure if itself else UNSURE, found.get(each.key, (None, 0))[1])
                 if not meant and itself:
                     (unseen if ours else elsewhere).add(".".join(words) if words[-1] == node.name else words[-1])
-            self._of[node.key] = found, unseen, elsewhere - _KNOWN_ROOTS
-        return self._of[node.key]
+            self._of[key] = found, unseen, elsewhere - _KNOWN_ROOTS
+        return self._of[key]
 
     def meant(self, node, words, steps=0):
         """([(class, how sure)] that [words] are in the header of the class [node], whether they are the project's)."""
@@ -413,8 +415,11 @@ class Bases:
             return False
         if len(words) > 1 or not _JS_GLOBALS.match(words[0]):
             return True
+        if re.search(rf"/\*\s*globals?\s[^*]*(?<![\w$]){re.escape(words[0])}(?![\w$])", self.files._read_text(path) or ""):  # skipcq: PYL-W0212
+            return True
         for each in self.classes(words[0], "js"):
-            if _JS_MODULE.search(self._text(each.path)) is None:
+            text = self._text(each.path)
+            if _JS_MODULE.search(text) is None or re.search(r"\btypeof\s+(?:module|exports|define)\b", text) and not re.search(r"^\s*(?:import|export)\b", text, re.MULTILINE):
                 return True
         gives = re.compile(rf"\b(?:window|globalThis|global|self)\s*(?:\.\s*|\[\s*['\"]){re.escape(words[0])}\b[\s'\"\]]*=(?!=)|^\s*(?:declare\s+)?(?:var|interface)\s+{re.escape(words[0])}\b")
         return any(gives.search(text) for lines in self.lines_with(words[0]).values() for text in lines.values())
@@ -451,13 +456,17 @@ class Bases:
         name = names[-1] if names else module.rpartition(".")[2]
         if not first:
             return False
-        if first not in self.graph.PYTHONS_OWN and first.lower() not in self._taken():
+        if first in self.graph.PYTHONS_OWN:
+            known = self.graph._is_pythons_own((first, *inner), name)  # skipcq: PYL-W0212
+        else:
+            known = any(f"{module.lower()}.".startswith(f"{each}.") for each in self._taken())
+        if not known:
             return not self._may_be_ours(name, "python")
         parts = {part for each in self.classes(name, "python") for part in (*os.path.dirname(each.path).split(os.sep), os.path.splitext(os.path.basename(each.path))[0])}
-        return parts.isdisjoint({first, *inner[1:]})
+        return {word for part in parts for word in (part, *re.split(r"[-_.]", part))}.isdisjoint({first, *inner})
 
     def _taken(self):
-        """The first words of the modules that the project says it takes from others, in lower case."""
+        """The modules that the project says it takes from others, in lower case."""
         if self._takes is None:
             listed = self.files._git_files(self.root)  # skipcq: PYL-W0212
             names = listed if listed is not None else [self.files._rel(str(path), self.root) for path in self.files.list_files(self.root)]  # skipcq: PYL-W0212
@@ -490,13 +499,22 @@ class Bases:
     def _from_js(self, path, spec, names, steps):
         files = self._js_files(spec, path)
         if not files:
-            packages, name = self.graph._js_packages(self.root), names[-1] if names else "*"  # skipcq: PYL-W0212
-            known = packages is not None and packages.outside(spec, path)
-            return [], not known and (spec.startswith(".") or name in ("*", "default") or self._may_be_ours(name, "js"))
+            return self._from_no_file(path, spec, names[-1] if names else "*")
         if names[:1] == ["*"]:
             names = names[1:]
         ways = [self._js_gives(each, names, steps) for each in files] if names else []
         return self._either([way for way in ways if way[0]] or ways) if ways else ([], True)
+
+    def _from_no_file(self, path, spec, name):
+        """What [_from_js] says of [name] where [spec] is no file of the project."""
+        packages = self.graph._js_packages(self.root)  # skipcq: PYL-W0212
+        known = packages is not None and packages.outside(spec, path) and not (self._may_be_ours(name, "js") and self._adds_to(spec))
+        return [], not known and (spec.startswith(".") or name in ("*", "default") or self._may_be_ours(name, "js"))
+
+    def _adds_to(self, spec):
+        """Whether a file of the project says what is in the module [spec]: ``declare module "lib" {``."""
+        declares = re.compile(rf"\bdeclare\s+module\s+['\"]{re.escape(spec)}['\"]")
+        return any(declares.search(text) for lines in self.lines_with("module").values() for text in lines.values())
 
     def _js_files(self, spec, path):
         """The files of the project that [spec] is to the file [path]."""
@@ -575,6 +593,14 @@ class Bases:
         """{path: {line: its text}} of the lines of the project with [name]."""
         self._look_for([name])
         return self._where[name]
+
+    def times_named(self, name):
+        """On how many lines of the project [name] stands, or another name that one of those gives the same class: ``parser=_PlistParser``
+        has the search for what is below that class go through each line with ``parser``."""
+        lines = [(path, number, text) for path, found in self.lines_with(name).items() for number, text in found.items() if _GIVES_A_NAME.search(text)]
+        others = {each for path, number, text in lines for each in self._other_names(path, text, re.escape(name)) if self._goes_by_it(path, number, text, each)} - {name}
+        self._look_for(sorted(others))
+        return sum(len(found) for each in (name, *others) for found in self._where[each].values())
 
     def at(self, path, number):
         """(the innermost class around line [number] of the file [path], None for none; whether the line stands right in it, in no function)."""

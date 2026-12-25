@@ -3733,3 +3733,1763 @@ val run: HasSession.() -> Int = { item.save(1) }
 val other: String.() -> Int = { item.save(2) }
 ???? asks about
 app/App.kt:7
+
+#### Kotlin: this in an extension and in a block is not the class around
+$ {"file": "lib/Core.kt", "symbol": "Session.save", "line": 4}
+---- lib/Core.kt
+package lib
+
+open class Session {
+    fun save(x: Int) = x
+}
+
+open class Draft {
+    fun save(x: Int) = x
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+class App {
+    fun save(x: Int) = -x
+
+    fun Session.one() = this.save(1)
+
+    fun Draft.two() = this.save(2)
+
+    fun three(o: Session) = o.apply { this.save(3) }
+
+    fun four(o: Draft) = with(o) { this.save(4) }
+
+    fun five(o: Session) = o.let { this.save(5) }
+
+    fun six() = this.save(6)
+}
+++++ lib/Core.kt
+package lib
+
+open class Session {
+    fun zzNew(x: Int) = x
+}
+
+open class Draft {
+    fun save(x: Int) = x
+}
+++++ app/App.kt
+package app
+
+import lib.*
+
+class App {
+    fun save(x: Int) = -x
+
+    fun Session.one() = this.zzNew(1)
+
+    fun Draft.two() = this.save(2)
+
+    fun three(o: Session) = o.apply { this.zzNew(3) }
+
+    fun four(o: Draft) = with(o) { this.save(4) }
+
+    fun five(o: Session) = o.let { this.save(5) }
+
+    fun six() = this.save(6)
+}
+
+#### Kotlin: this in an object without a name
+$ {"file": "lib/Core.kt", "symbol": "Session.save", "line": 4}
+---- lib/Core.kt
+package lib
+
+open class Session {
+    fun save(x: Int) = x
+}
+
+open class Draft {
+    fun save(x: Int) = x
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+class App {
+    fun save(x: Int) = -x
+
+    fun one() = object : Session() {
+        fun run() = this.save(1)
+    }
+
+    fun two() = object : Draft() {
+        fun run() = this.save(2)
+    }
+}
+++++ lib/Core.kt
+package lib
+
+open class Session {
+    fun zzNew(x: Int) = x
+}
+
+open class Draft {
+    fun save(x: Int) = x
+}
+++++ app/App.kt
+package app
+
+import lib.*
+
+class App {
+    fun save(x: Int) = -x
+
+    fun one() = object : Session() {
+        fun run() = this.zzNew(1)
+    }
+
+    fun two() = object : Draft() {
+        fun run() = this.save(2)
+    }
+}
+
+#### Kotlin: what an extension is for has the name before the class around it
+$ {"file": "app/App.kt", "symbol": "App.save", "line": 6, "leave_unsure": true}
+---- lib/Core.kt
+package lib
+
+open class Session {
+    fun save(x: Int) = x
+}
+
+open class Draft {
+    fun save(x: Int) = x
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+class App {
+    fun save(x: Int) = -x
+
+    fun Session.one() = save(1)
+
+    fun two() = save(2)
+}
+
+class Plain {
+    fun Draft.one() = save(1)
+}
+++++ app/App.kt
+package app
+
+import lib.*
+
+class App {
+    fun zzNew(x: Int) = -x
+
+    fun Session.one() = save(1)
+
+    fun two() = zzNew(2)
+}
+
+class Plain {
+    fun Draft.one() = save(1)
+}
+
+#### Kotlin: a short function is over before the property below it
+$ {"file": "lib/Core.kt", "symbol": "Draft.save", "line": 8, "leave_unsure": true}
+---- lib/Core.kt
+package lib
+
+open class Session {
+    fun save(x: Int) = x
+}
+
+open class Draft {
+    fun save(x: Int) = x
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+class App {
+    private val item = Draft()
+
+    inner class Inner(item: Draft) {
+        fun run() = item.save(1)
+    }
+
+    var other: Session = Session()
+        set(item) {
+            use(item.save(2))
+            field = item
+        }
+}
+++++ lib/Core.kt
+package lib
+
+open class Session {
+    fun save(x: Int) = x
+}
+
+open class Draft {
+    fun zzNew(x: Int) = x
+}
+++++ app/App.kt
+package app
+
+import lib.*
+
+class App {
+    private val item = Draft()
+
+    inner class Inner(item: Draft) {
+        fun run() = item.zzNew(1)
+    }
+
+    var other: Session = Session()
+        set(item) {
+            use(item.save(2))
+            field = item
+        }
+}
+
+#### Kotlin: only what makes an object sees a parameter of its constructor
+$ {"file": "lib/Core.kt", "symbol": "Session.save", "line": 4}
+---- lib/Core.kt
+package lib
+
+open class Session {
+    fun save(x: Int) = x
+}
+
+open class Draft {
+    fun save(x: Int) = x
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+class App {
+    private val item = Draft()
+
+    inner class Inner(item: Session, a: Int = 1) {
+        val size = item.save(1)
+
+        init {
+            use(item.save(2))
+        }
+
+        fun run() = item.save(3)
+    }
+}
+++++ lib/Core.kt
+package lib
+
+open class Session {
+    fun zzNew(x: Int) = x
+}
+
+open class Draft {
+    fun save(x: Int) = x
+}
+++++ app/App.kt
+package app
+
+import lib.*
+
+class App {
+    private val item = Draft()
+
+    inner class Inner(item: Session, a: Int = 1) {
+        val size = item.zzNew(1)
+
+        init {
+            use(item.zzNew(2))
+        }
+
+        fun run() = item.save(3)
+    }
+}
+
+#### Java: only what makes an object sees a parameter of its constructor
+$ {"file": "lib/Session.java", "symbol": "Session.save", "line": 4}
+---- lib/Session.java
+package lib;
+
+public class Session {
+    public int save(int x) {
+        return x;
+    }
+}
+---- lib/Draft.java
+package lib;
+
+public class Draft {
+    public int save(int x) {
+        return x;
+    }
+}
+---- app/App.java
+package app;
+
+import lib.*;
+
+class Base {
+    protected Draft item = new Draft();
+}
+
+class App extends Base {
+    App(Session item) {
+        use(item.save(1));
+    }
+
+    int run() {
+        return item.save(2);
+    }
+}
+
+class Two {
+    Session a = new Session(), item = new Session();
+
+    int run() {
+        return item.save(3);
+    }
+}
+++++ lib/Session.java
+package lib;
+
+public class Session {
+    public int zzNew(int x) {
+        return x;
+    }
+}
+++++ app/App.java
+package app;
+
+import lib.*;
+
+class Base {
+    protected Draft item = new Draft();
+}
+
+class App extends Base {
+    App(Session item) {
+        use(item.zzNew(1));
+    }
+
+    int run() {
+        return item.save(2);
+    }
+}
+
+class Two {
+    Session a = new Session(), item = new Session();
+
+    int run() {
+        return item.zzNew(3);
+    }
+}
+
+#### Java: how far a pattern gives its name
+$ {"file": "lib/Session.java", "symbol": "Session.save", "line": 4, "leave_unsure": true}
+---- lib/Session.java
+package lib;
+
+public class Session {
+    public int save(int x) {
+        return x;
+    }
+}
+---- lib/Draft.java
+package lib;
+
+public class Draft {
+    public int save(int x) {
+        return x;
+    }
+}
+---- app/App.java
+package app;
+
+import lib.*;
+
+class App {
+    private final Draft item = new Draft();
+
+    int one(Object o) {
+        return o instanceof Session item ? item.save(1) : item.save(2);
+    }
+
+    boolean two(Object o) {
+        return o instanceof Session item && item.save(3) > 0 || item.save(4) > 0;
+    }
+
+    boolean three(Object o) {
+        return !(o instanceof Session item) || item.save(5) > 0;
+    }
+
+    int four(Object o) {
+        return add(o instanceof Session item ? 1 : 2, item.save(6));
+    }
+
+    int five(Object o) {
+        if (!(o instanceof Session item) || item.save(7) > 1) {
+            return item.save(8);
+        }
+        return item.save(9);
+    }
+
+    int six(Object o, int n) {
+        if (o instanceof Session item && n > 1) return item.save(10);
+        else return item.save(11);
+    }
+}
+++++ lib/Session.java
+package lib;
+
+public class Session {
+    public int zzNew(int x) {
+        return x;
+    }
+}
+++++ app/App.java
+package app;
+
+import lib.*;
+
+class App {
+    private final Draft item = new Draft();
+
+    int one(Object o) {
+        return o instanceof Session item ? item.zzNew(1) : item.save(2);
+    }
+
+    boolean two(Object o) {
+        return o instanceof Session item && item.zzNew(3) > 0 || item.save(4) > 0;
+    }
+
+    boolean three(Object o) {
+        return !(o instanceof Session item) || item.zzNew(5) > 0;
+    }
+
+    int four(Object o) {
+        return add(o instanceof Session item ? 1 : 2, item.save(6));
+    }
+
+    int five(Object o) {
+        if (!(o instanceof Session item) || item.zzNew(7) > 1) {
+            return item.save(8);
+        }
+        return item.zzNew(9);
+    }
+
+    int six(Object o, int n) {
+        if (o instanceof Session item && n > 1) return item.zzNew(10);
+        else return item.save(11);
+    }
+}
+
+#### Java: a lambda on one side of a choice
+$ {"file": "lib/Session.java", "symbol": "Session.save", "line": 4}
+---- lib/Session.java
+package lib;
+
+public class Session {
+    public int save(int x) {
+        return x;
+    }
+}
+---- lib/Draft.java
+package lib;
+
+public class Draft {
+    public int save(int x) {
+        return x;
+    }
+}
+---- app/App.java
+package app;
+
+import lib.*;
+
+class App {
+    private final Draft item = new Draft();
+
+    Object run(int n) {
+        java.util.function.ToIntFunction<Session> f = n > 1 ? (Session item) -> item.save(1) : k -> item.save(2);
+        return f;
+    }
+}
+++++ lib/Session.java
+package lib;
+
+public class Session {
+    public int zzNew(int x) {
+        return x;
+    }
+}
+++++ app/App.java
+package app;
+
+import lib.*;
+
+class App {
+    private final Draft item = new Draft();
+
+    Object run(int n) {
+        java.util.function.ToIntFunction<Session> f = n > 1 ? (Session item) -> item.zzNew(1) : k -> item.save(2);
+        return f;
+    }
+}
+
+
+#### Kotlin: a class in another one calls what it inherits
+$ {"file": "app/App.kt", "symbol": "App.save", "line": 6, "leave_unsure": true}
+---- lib/Core.kt
+package lib
+
+open class Session {
+    fun save(x: Int) = x
+}
+
+open class Draft {
+    fun save(x: Int) = x
+}
+---- app/App.kt
+package app
+
+import lib.*
+
+class App {
+    fun save(x: Int) = -x
+
+    inner class One : Draft() {
+        fun run() = this.save(1)
+
+        fun up() = super.save(2)
+
+        fun out() = this@App.save(3)
+    }
+
+    fun two() = object : Draft() {
+        fun run() = this.save(4)
+
+        fun up() = super.save(5)
+
+        fun out() = this@App.save(6)
+    }
+
+    inner class Three {
+        fun run() = save(7)
+    }
+}
+++++ app/App.kt
+package app
+
+import lib.*
+
+class App {
+    fun zzNew(x: Int) = -x
+
+    inner class One : Draft() {
+        fun run() = this.save(1)
+
+        fun up() = super.save(2)
+
+        fun out() = this@App.zzNew(3)
+    }
+
+    fun two() = object : Draft() {
+        fun run() = this.save(4)
+
+        fun up() = super.save(5)
+
+        fun out() = this@App.zzNew(6)
+    }
+
+    inner class Three {
+        fun run() = zzNew(7)
+    }
+}
+
+#### Java: a class in another one calls what it inherits
+$ {"file": "app/App.java", "symbol": "App.save", "line": 6}
+---- lib/Session.java
+package lib;
+
+public class Session {
+    public int save(int x) {
+        return x;
+    }
+}
+---- lib/Draft.java
+package lib;
+
+public class Draft {
+    public int save(int x) {
+        return x;
+    }
+}
+---- app/App.java
+package app;
+
+import lib.*;
+
+class App {
+    int save(int x) {
+        return -x;
+    }
+
+    class One extends Draft {
+        int run() {
+            return save(1) + this.save(2) + super.save(3) + App.this.save(4);
+        }
+    }
+
+    class Two {
+        int run() {
+            return save(5);
+        }
+    }
+}
+++++ app/App.java
+package app;
+
+import lib.*;
+
+class App {
+    int zzNew(int x) {
+        return -x;
+    }
+
+    class One extends Draft {
+        int run() {
+            return save(1) + this.save(2) + super.save(3) + App.this.zzNew(4);
+        }
+    }
+
+    class Two {
+        int run() {
+            return zzNew(5);
+        }
+    }
+}
+
+
+#### Kotlin: a call goes on to the function that takes what it is given
+$ {"file": "app/Tracker.kt", "symbol": "Tracker.release", "line": 4}
+---- app/Tracker.kt
+package app
+
+class Tracker {
+    private fun release(tag: String) = tag
+
+    inner class Lease {
+        fun release() = release("a")
+    }
+
+    fun other() = release("b")
+}
+???? asks about
+app/Tracker.kt:7
+
+#### Kotlin: a function that Kotlin has for its own types as well
+$ {"file": "app/Json.kt", "symbol": "orEmpty", "line": 3}
+---- app/Json.kt
+package app
+
+private fun JsonArray?.orEmpty(): List<Any> = this?.toList() ?: emptyList()
+
+fun one(x: Any?) = (x as? JsonArray).orEmpty()
+
+fun two(list: JsonArray?) = list.orEmpty()
+
+fun three(x: Field) = x.content.orEmpty()
+???? asks about
+app/Json.kt:9
+
+#### Kotlin: a function of an object overrides one of a library, at the top of a file
+$ {"file": "app/Cache.kt", "symbol": "sizeOf", "line": 6}
+---- app/Cache.kt
+package app
+
+import android.util.LruCache
+
+val cache = object : LruCache<String, Int>(3) {
+    override fun sizeOf(key: String, value: Int): Int = value
+}
+!!!! refuses
+overrides a method of what the object without a name around it stands on
+
+#### Kotlin: a function of an object overrides one of a library, in a function
+$ {"file": "app/Cache.kt", "symbol": "sizeOf", "line": 6}
+---- app/Cache.kt
+package app
+
+import android.util.LruCache
+
+fun make() = object : LruCache<String, Int>(3) {
+    override fun sizeOf(key: String, value: Int): Int = value
+}
+!!!! refuses
+overrides a method that no class of the project declares
+
+
+#### Kotlin: a call that leaves out what has a default, or gives a block for it
+$ {"file": "app/T.kt", "symbol": "T.call", "line": 4}
+---- app/T.kt
+package app
+
+class T {
+    fun call(op: String, n: Map<String, Int> = emptyMap(), f: (Int, Int) -> Unit = { _, _ -> }) = op
+
+    fun one() = call("a")
+
+    fun two() = call("a", mapOf<String, Int>("b" to 1, "c" to 2))
+
+    fun three() = call("a") { a, b -> }
+}
+
+fun call(a: Int) = a
+++++ app/T.kt
+package app
+
+class T {
+    fun zzNew(op: String, n: Map<String, Int> = emptyMap(), f: (Int, Int) -> Unit = { _, _ -> }) = op
+
+    fun one() = zzNew("a")
+
+    fun two() = zzNew("a", mapOf<String, Int>("b" to 1, "c" to 2))
+
+    fun three() = zzNew("a") { a, b -> }
+}
+
+fun call(a: Int) = a
+
+#### Kotlin: a call that gives any number of values
+$ {"file": "app/T.kt", "symbol": "T.call", "line": 4}
+---- app/T.kt
+package app
+
+class T {
+    fun call(vararg op: String) = op
+
+    fun one() = call("a", "b", "c")
+
+    fun two() = call()
+}
+
+fun call(a: Int) = a
+++++ app/T.kt
+package app
+
+class T {
+    fun zzNew(vararg op: String) = op
+
+    fun one() = zzNew("a", "b", "c")
+
+    fun two() = zzNew()
+}
+
+fun call(a: Int) = a
+
+
+#### Kotlin: a call in a part of a file that the grammar cannot read
+$ {"file": "app/Money.kt", "symbol": "formatUsd", "line": 3}
+---- app/Money.kt
+package app
+
+fun formatUsd(amount: Double): String = "$amount"
+---- app/Panel.kt
+package app
+
+internal fun ThisChatSection(onOpenUsage: (() -> Unit)?, state: PanelState) {
+    onOpenUsage?.let { open ->
+    }
+    state.agentChatGrants?.let { grants ->
+    }
+}
+
+private fun ContextFillBlock(level: Int, onOpen: (() -> Unit)?, onCompact: (() -> Unit)?) {
+    val colors = LocalThemeColors.current
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm), modifier = Modifier.testTag("session-tools-context")) {
+        Row(modifier = Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = stringResource(R.string.side_panel_context),
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "",
+            )
+        }
+        if (level == ContextFillLevel.DANGER) {
+            Text(
+                text = stringResource(R.string.side_panel_context_nearly_full),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.destructive,
+            )
+        }
+        if (onOpen != null || onCompact != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            }
+        }
+    }
+}
+
+/** In, out, cached and cost, as a grid of four small figures. */
+@Composable
+private fun UsageStats(usage: SessionUsage) {
+    val cost =
+        when {
+            usage.costUsd != null -> formatUsd(usage.costUsd)
+            // A list-price estimate for runtimes that report no cost, marked so it isn't read as a bill.
+            usage.estimatedCostUsd != null -> "≈${formatUsd(usage.estimatedCostUsd)}"
+            else -> stringResource(R.string.usage_stat_none)
+        }
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+    }
+}
+++++ app/Money.kt
+package app
+
+fun zzNew(amount: Double): String = "$amount"
+++++ app/Panel.kt
+package app
+
+internal fun ThisChatSection(onOpenUsage: (() -> Unit)?, state: PanelState) {
+    onOpenUsage?.let { open ->
+    }
+    state.agentChatGrants?.let { grants ->
+    }
+}
+
+private fun ContextFillBlock(level: Int, onOpen: (() -> Unit)?, onCompact: (() -> Unit)?) {
+    val colors = LocalThemeColors.current
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm), modifier = Modifier.testTag("session-tools-context")) {
+        Row(modifier = Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = stringResource(R.string.side_panel_context),
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "",
+            )
+        }
+        if (level == ContextFillLevel.DANGER) {
+            Text(
+                text = stringResource(R.string.side_panel_context_nearly_full),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.destructive,
+            )
+        }
+        if (onOpen != null || onCompact != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            }
+        }
+    }
+}
+
+/** In, out, cached and cost, as a grid of four small figures. */
+@Composable
+private fun UsageStats(usage: SessionUsage) {
+    val cost =
+        when {
+            usage.costUsd != null -> zzNew(usage.costUsd)
+            // A list-price estimate for runtimes that report no cost, marked so it isn't read as a bill.
+            usage.estimatedCostUsd != null -> "≈${zzNew(usage.estimatedCostUsd)}"
+            else -> stringResource(R.string.usage_stat_none)
+        }
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+    }
+}
+
+#### a use that says which class around it is meant, from an object without a name and from a class inside
+$ {"symbol": "App.save", "file": "p/App.java"}
+---- p/App.java
+package p;
+
+import java.util.function.IntUnaryOperator;
+
+public class App extends Base {
+    int save(int x) {
+        return x;
+    }
+
+    Job job = new Job() {
+        public void go() {
+            App.this.save(1);
+            save(2);
+        }
+    };
+
+    class In extends Draft {
+        IntUnaryOperator all() {
+            save(App.this.save(3));
+            return App.this::save;
+        }
+
+        int above() {
+            return App.super.load();
+        }
+    }
+}
+---- p/Base.java
+package p;
+
+public class Base {
+    int load() {
+        return 0;
+    }
+}
+---- p/Draft.java
+package p;
+
+public class Draft {
+    int save(int x) {
+        return -x;
+    }
+}
+---- p/Job.java
+package p;
+
+public interface Job {
+    void go();
+}
+++++ p/App.java
+package p;
+
+import java.util.function.IntUnaryOperator;
+
+public class App extends Base {
+    int zzNew(int x) {
+        return x;
+    }
+
+    Job job = new Job() {
+        public void go() {
+            App.this.zzNew(1);
+            zzNew(2);
+        }
+    };
+
+    class In extends Draft {
+        IntUnaryOperator all() {
+            save(App.this.zzNew(3));
+            return App.this::zzNew;
+        }
+
+        int above() {
+            return App.super.load();
+        }
+    }
+}
+
+#### a method of Java without a body does not have that of the next one
+$ {"symbol": "App.save", "file": "p/App.java"}
+---- p/App.java
+package p;
+
+public abstract class App {
+    abstract int run(int a);
+
+    native int find(int a) throws IllegalStateException;
+
+    int save(int x) {
+        return x > 0 ? save(x - 1) : 0;
+    }
+
+    static class Sub extends App {
+        int run(int a) {
+            return save(a) + super.save(2) + this.save(3);
+        }
+    }
+}
+---- p/Mode.java
+package p;
+
+enum Mode {
+    ADD {
+        int run(int a) {
+            return save(a);
+        }
+    };
+
+    abstract int run(int a);
+
+    int save(int x) {
+        return x;
+    }
+}
+++++ p/App.java
+package p;
+
+public abstract class App {
+    abstract int run(int a);
+
+    native int find(int a) throws IllegalStateException;
+
+    int zzNew(int x) {
+        return x > 0 ? zzNew(x - 1) : 0;
+    }
+
+    static class Sub extends App {
+        int run(int a) {
+            return zzNew(a) + super.zzNew(2) + this.zzNew(3);
+        }
+    }
+}
+
+#### an object made of an interface has no method of a class that stands on it as well
+$ {"symbol": "Draft.save", "file": "p/Draft.java"}
+---- p/App.java
+package p;
+
+public class App {
+    int save(int x) {
+        return x;
+    }
+
+    Go field = new Go() {
+        @Override
+        public void go() {
+            save(1);
+        }
+    };
+
+    Go made() {
+        return new Go() {
+            public void go() {
+                save(2);
+            }
+        };
+    }
+
+    Draft kept = new Draft() {
+        int both() {
+            return save(3) + App.this.save(4);
+        }
+    };
+}
+---- p/Draft.java
+package p;
+
+public class Draft implements Go {
+    int save(int x) {
+        return -x;
+    }
+
+    public void go() {
+        save(9);
+    }
+}
+---- p/Go.java
+package p;
+
+public interface Go {
+    void go();
+}
+++++ p/App.java
+package p;
+
+public class App {
+    int save(int x) {
+        return x;
+    }
+
+    Go field = new Go() {
+        @Override
+        public void go() {
+            save(1);
+        }
+    };
+
+    Go made() {
+        return new Go() {
+            public void go() {
+                save(2);
+            }
+        };
+    }
+
+    Draft kept = new Draft() {
+        int both() {
+            return zzNew(3) + App.this.save(4);
+        }
+    };
+}
+++++ p/Draft.java
+package p;
+
+public class Draft implements Go {
+    int zzNew(int x) {
+        return -x;
+    }
+
+    public void go() {
+        zzNew(9);
+    }
+}
+
+#### what a class does not have from the one it stands on is not nearer
+$ {"symbol": "App.save", "file": "p/App.java"}
+---- p/App.java
+package p;
+
+public class App {
+    int save(int x) {
+        return x;
+    }
+
+    class Hidden extends Pri {
+        int run() {
+            return save(1);
+        }
+    }
+
+    class Far extends q.Other {
+        int run() {
+            return save(2);
+        }
+    }
+
+    class Stat implements Io {
+        public int run() {
+            return save(3);
+        }
+    }
+
+    Io io = new Io() {
+        public int run() {
+            return save(4);
+        }
+    };
+
+    class Near extends Open {
+        int run() {
+            return save(5);
+        }
+    }
+}
+---- p/Io.java
+package p;
+
+public interface Io {
+    int run();
+
+    static int save(int x) {
+        return -x;
+    }
+}
+---- p/Open.java
+package p;
+
+public class Open {
+    int save(int x) {
+        return -x;
+    }
+}
+---- p/Pri.java
+package p;
+
+public class Pri {
+    private int save(int x) {
+        return -x;
+    }
+
+    int own() {
+        return save(0);
+    }
+}
+---- q/Other.java
+package q;
+
+public class Other {
+    int save(int x) {
+        return -x;
+    }
+}
+++++ p/App.java
+package p;
+
+public class App {
+    int zzNew(int x) {
+        return x;
+    }
+
+    class Hidden extends Pri {
+        int run() {
+            return zzNew(1);
+        }
+    }
+
+    class Far extends q.Other {
+        int run() {
+            return zzNew(2);
+        }
+    }
+
+    class Stat implements Io {
+        public int run() {
+            return zzNew(3);
+        }
+    }
+
+    Io io = new Io() {
+        public int run() {
+            return zzNew(4);
+        }
+    };
+
+    class Near extends Open {
+        int run() {
+            return save(5);
+        }
+    }
+}
+
+#### a private method further up ties no classes together
+$ {"symbol": "A.save", "file": "p/A.java"}
+---- p/A.java
+package p;
+
+public class A extends Top {
+    public int save(int x) {
+        return x;
+    }
+
+    int f() {
+        return save(1);
+    }
+}
+---- p/B.java
+package p;
+
+public class B extends Top {
+    public int save(int x) {
+        return 2 * x;
+    }
+
+    int f(A a, B b) {
+        return a.save(1) + b.save(2) + save(3);
+    }
+}
+---- p/Top.java
+package p;
+
+public class Top {
+    private int save(int x) {
+        return -x;
+    }
+
+    int own() {
+        return save(0);
+    }
+}
+++++ p/A.java
+package p;
+
+public class A extends Top {
+    public int zzNew(int x) {
+        return x;
+    }
+
+    int f() {
+        return zzNew(1);
+    }
+}
+++++ p/B.java
+package p;
+
+public class B extends Top {
+    public int save(int x) {
+        return 2 * x;
+    }
+
+    int f(A a, B b) {
+        return a.zzNew(1) + b.save(2) + save(3);
+    }
+}
+
+#### a private function further up ties no classes of Kotlin together
+$ {"symbol": "A.save", "file": "p/A.kt"}
+---- p/A.kt
+package p
+
+class A : Top() {
+    fun save(x: Int) = x
+
+    fun f() = save(1)
+}
+---- p/B.kt
+package p
+
+class B : Top() {
+    fun save(x: Int) = 2 * x
+
+    fun f(a: A) = a.save(1) + save(2)
+}
+---- p/Top.kt
+package p
+
+open class Top {
+    private fun save(x: Int) = -x
+
+    fun own() = save(0)
+}
+++++ p/A.kt
+package p
+
+class A : Top() {
+    fun zzNew(x: Int) = x
+
+    fun f() = zzNew(1)
+}
+++++ p/B.kt
+package p
+
+class B : Top() {
+    fun save(x: Int) = 2 * x
+
+    fun f(a: A) = a.zzNew(1) + save(2)
+}
+
+#### what is private in the class that an extension or an object stands on is not nearer
+$ {"symbol": "App.save", "file": "p/App.kt"}
+---- p/App.kt
+package p
+
+class App {
+    fun save(x: Int) = x
+
+    fun Draft.extended() = save(2)
+
+    fun made() =
+        object : Draft() {
+            fun run() = save(3)
+        }
+
+    fun open(o: Open) = with(o) { save(4) }
+}
+---- p/Draft.kt
+package p
+
+open class Draft {
+    private fun save(x: Int) = -x
+
+    fun own() = save(0)
+}
+---- p/Open.kt
+package p
+
+class Open {
+    fun save(x: Int) = -x
+}
+++++ p/App.kt
+package p
+
+class App {
+    fun zzNew(x: Int) = x
+
+    fun Draft.extended() = zzNew(2)
+
+    fun made() =
+        object : Draft() {
+            fun run() = zzNew(3)
+        }
+
+    fun open(o: Open) = with(o) { save(4) }
+}
+
+#### a value of the name that no call can mean is not nearer
+$ {"symbol": "App.save", "file": "p/App.kt"}
+---- p/App.kt
+package p
+
+class App {
+    fun save(x: Int) = x
+
+    inner class Given(val save: Int) {
+        fun run() = save(1) + save
+    }
+
+    inner class Above : Row() {
+        fun run() = save(1) + save
+    }
+
+    fun Row.extended() = save(1) + save
+
+    fun parameter(save: Int) = save(save)
+}
+
+open class Row {
+    val save = 1
+}
+++++ p/App.kt
+package p
+
+class App {
+    fun zzNew(x: Int) = x
+
+    inner class Given(val save: Int) {
+        fun run() = zzNew(1) + save
+    }
+
+    inner class Above : Row() {
+        fun run() = zzNew(1) + save
+    }
+
+    fun Row.extended() = zzNew(1) + save
+
+    fun parameter(save: Int) = zzNew(save)
+}
+
+open class Row {
+    val save = 1
+}
+
+#### the method of an object without a name in a field takes the one of the interface along
+$ {"symbol": "go", "file": "p/App.java", "line": 8}
+---- p/App.java
+package p;
+
+public class App {
+    public void go() {
+    }
+
+    Job job = new Job() {
+        public void go() {
+        }
+    };
+
+    void f() {
+        job.go();
+        go();
+    }
+}
+---- p/Job.java
+package p;
+
+public interface Job {
+    void go();
+}
+++++ p/App.java
+package p;
+
+public class App {
+    public void go() {
+    }
+
+    Job job = new Job() {
+        public void zzNew() {
+        }
+    };
+
+    void f() {
+        job.zzNew();
+        go();
+    }
+}
+++++ p/Job.java
+package p;
+
+public interface Job {
+    void zzNew();
+}
+
+#### a constant is of the class that it is declared as, or of its enum
+$ {"symbol": "Mode.save", "file": "p/Mode.java"}
+---- p/App.java
+package p;
+
+import static p.Mode.FAST;
+
+public class App {
+    static final App INSTANCE = new App();
+    static final Mode MODE = Mode.SLOW;
+
+    int save(int x) {
+        return x;
+    }
+
+    int f() {
+        return INSTANCE.save(1) + App.INSTANCE.save(2) + MODE.save(3) + FAST.save(4) + Mode.SLOW.save(5);
+    }
+}
+---- p/Mode.java
+package p;
+
+public enum Mode {
+    FAST,
+    SLOW;
+
+    int save(int x) {
+        return x;
+    }
+
+    static int f() {
+        return FAST.save(1) + SLOW.save(2);
+    }
+}
+++++ p/App.java
+package p;
+
+import static p.Mode.FAST;
+
+public class App {
+    static final App INSTANCE = new App();
+    static final Mode MODE = Mode.SLOW;
+
+    int save(int x) {
+        return x;
+    }
+
+    int f() {
+        return INSTANCE.save(1) + App.INSTANCE.save(2) + MODE.zzNew(3) + FAST.zzNew(4) + Mode.SLOW.zzNew(5);
+    }
+}
+++++ p/Mode.java
+package p;
+
+public enum Mode {
+    FAST,
+    SLOW;
+
+    int zzNew(int x) {
+        return x;
+    }
+
+    static int f() {
+        return FAST.zzNew(1) + SLOW.zzNew(2);
+    }
+}
+
+#### two functions that each have a class of one name
+$ {"symbol": "App.save", "file": "p/App.java"}
+---- p/App.java
+package p;
+
+public class App {
+    int save(int x) {
+        return x;
+    }
+
+    void one() {
+        class Local extends Draft {
+            int run() {
+                return save(1);
+            }
+        }
+        new Local().run();
+    }
+
+    void two() {
+        class Local {
+            int run() {
+                return save(2);
+            }
+        }
+        new Local().run();
+    }
+}
+---- p/Draft.java
+package p;
+
+public class Draft {
+    int save(int x) {
+        return -x;
+    }
+}
+++++ p/App.java
+package p;
+
+public class App {
+    int zzNew(int x) {
+        return x;
+    }
+
+    void one() {
+        class Local extends Draft {
+            int run() {
+                return save(1);
+            }
+        }
+        new Local().run();
+    }
+
+    void two() {
+        class Local {
+            int run() {
+                return zzNew(2);
+            }
+        }
+        new Local().run();
+    }
+}
+
+#### a function at the top of a file comes after what the class around the call has
+$ {"symbol": "save", "file": "p/Top.kt"}
+---- p/App.kt
+package p
+
+class App : Draft() {
+    fun f() = save(1)
+
+    fun g() = p.save(2)
+}
+
+class Alone {
+    fun f() = save(3)
+}
+
+fun Draft.extended() = save(4)
+
+fun made() =
+    object : Draft() {
+        fun f() = save(5)
+    }
+---- p/Draft.kt
+package p
+
+open class Draft {
+    fun save(x: Int) = -x
+}
+---- p/Top.kt
+package p
+
+fun save(x: Int) = x
+++++ p/App.kt
+package p
+
+class App : Draft() {
+    fun f() = save(1)
+
+    fun g() = p.zzNew(2)
+}
+
+class Alone {
+    fun f() = zzNew(3)
+}
+
+fun Draft.extended() = save(4)
+
+fun made() =
+    object : Draft() {
+        fun f() = save(5)
+    }
+++++ p/Top.kt
+package p
+
+fun zzNew(x: Int) = x
+
+#### a method taken from what is no name
+$ {"symbol": "App.save", "file": "p/App.java"}
+---- p/App.java
+package p;
+
+import java.util.function.IntUnaryOperator;
+
+public class App {
+    int save(int x) {
+        return x;
+    }
+
+    IntUnaryOperator of(Object o) {
+        return ((App) o)::save;
+    }
+}
+---- p/Other.java
+package p;
+
+public class Other {
+    int save(int x) {
+        return -x;
+    }
+}
+???? asks about
+p/App.java:11
+
+#### a class with a comment before its head
+$ {"symbol": "App.save", "file": "p/App.java"}
+---- p/App.java
+package p;
+
+/* package */ abstract class App {
+    int save(int x) {
+        return x;
+    }
+
+    int run() {
+        return save(1);
+    }
+}
+---- p/Sub.java
+package p;
+
+/* package */ class Sub extends App {
+    int run() {
+        return save(1) + super.save(2);
+    }
+
+    static /* test */ class In extends App {
+        int run() {
+            return save(1);
+        }
+    }
+}
+---- p/Other.java
+package p;
+
+/* package */ final class Other {
+    int save(int x) {
+        return -x;
+    }
+
+    int run(App a) {
+        return save(1) + a.save(2);
+    }
+}
+++++ p/App.java
+package p;
+
+/* package */ abstract class App {
+    int zzNew(int x) {
+        return x;
+    }
+
+    int run() {
+        return zzNew(1);
+    }
+}
+++++ p/Sub.java
+package p;
+
+/* package */ class Sub extends App {
+    int run() {
+        return zzNew(1) + super.zzNew(2);
+    }
+
+    static /* test */ class In extends App {
+        int run() {
+            return zzNew(1);
+        }
+    }
+}
+++++ p/Other.java
+package p;
+
+/* package */ final class Other {
+    int save(int x) {
+        return -x;
+    }
+
+    int run(App a) {
+        return save(1) + a.zzNew(2);
+    }
+}
+

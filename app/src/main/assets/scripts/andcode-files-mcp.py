@@ -871,6 +871,10 @@ def _ended(lines, _name, indent, begins, deep, number):
     return False
 
 
+# A comment that a line both begins and ends, and the languages where one may stand before the head of a
+# definition, ``/* package */ class Buffer {``.
+_COMMENT_WITHIN = re.compile(r"/\*.*?\*/")
+_COMMENTS_FIRST = {"java", "kotlin"}
 # A companion object without a name, which defines nothing itself.
 _COMPANION = re.compile(r"\s*(?:\w+\s+)*companion\s+object\s*(?:[:{]|$)")
 
@@ -887,7 +891,7 @@ def _regex_symbols(text, language):
     for number, line in enumerate(lines, start=1):
         if gate is not None and not gate(line):
             continue
-        name, kind = _defined_on(line, patterns)
+        name, kind = _defined_on(_without_comment(line) if language in _COMMENTS_FIRST else line, patterns)
         indent = len(line) - len(line.lstrip())
         if name is None:
             stack = _before_companion(stack, line, indent) if language == "kotlin" else stack
@@ -906,6 +910,11 @@ def _before_companion(stack, line, indent):
     """[stack], the definitions around [line], [indent] deep, without those that end before it where it begins a companion object
     without a name: what follows is in the class around that, not in the one before it."""
     return [around for around in stack if around[1] < indent] if _COMPANION.match(line) else stack
+
+
+def _without_comment(line):
+    """[line] with blanks for each comment that it both begins and ends."""
+    return _COMMENT_WITHIN.sub(lambda comment: " " * len(comment.group()), line) if "/*" in line else line
 
 
 def _defined_on(line, patterns):

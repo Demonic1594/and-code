@@ -131,7 +131,7 @@ class FilesSyntaxTreeScriptTest : FilesScriptProject() {
                 "interface Shape  [5-8]  interface Shape {",
                 "  method scale  [7-7]  fun scale(factor: Double): Shape",
                 "class Square  [10-27]  data class Square(",
-                "  method scale  [19-26]  override fun scale(factor: Double): Shape =",
+                "  method scale  [19-20]  override fun scale(factor: Double): Shape =",
                 "  method unit  [25-25]  fun unit() = Square(1.0)",
                 "object Shapes  [29-31]  object Shapes {",
                 "  method all  [30-30]  fun all() = listOf(Square(2.0))",

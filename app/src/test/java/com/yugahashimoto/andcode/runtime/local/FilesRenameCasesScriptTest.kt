@@ -99,13 +99,13 @@ class FilesRenameCasesScriptTest : FilesScriptProject() {
     }
 
     @Test
-    fun `Python`() = check("python", count = 134)
+    fun `Python`() = check("python", count = 137)
 
     @Test
-    fun `JavaScript and TypeScript`() = check("javascript", count = 90)
+    fun `JavaScript and TypeScript`() = check("javascript", count = 96)
 
     @Test
-    fun `Kotlin and Java`() = check("jvm", count = 107)
+    fun `Kotlin and Java`() = check("jvm", count = 138)
 
     @Test
     fun `Go`() = check("go", count = 7)
