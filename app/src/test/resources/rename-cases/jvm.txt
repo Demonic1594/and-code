@@ -6042,3 +6042,54 @@ class App : Base() {
 
     fun f() = zzNew(1)
 }
+
+#### a private method of Java, where one that is inherited takes another number of values
+$ {"symbol": "App.save", "file": "p/App.java"}
+---- p/App.java
+package p;
+
+public class App extends Base {
+    private int save(int x) {
+        return x;
+    }
+
+    private int save(int x, String... all) {
+        return all.length;
+    }
+
+    int f() {
+        return save(1) + save() + this.save() + save(2, "a", "b") + super.save();
+    }
+
+    static int other(App a) {
+        return a.save(3);
+    }
+}
+---- p/Base.java
+package p;
+
+public class Base {
+    int save() {
+        return 0;
+    }
+}
+++++ p/App.java
+package p;
+
+public class App extends Base {
+    private int zzNew(int x) {
+        return x;
+    }
+
+    private int zzNew(int x, String... all) {
+        return all.length;
+    }
+
+    int f() {
+        return zzNew(1) + save() + this.save() + zzNew(2, "a", "b") + super.save();
+    }
+
+    static int other(App a) {
+        return a.zzNew(3);
+    }
+}

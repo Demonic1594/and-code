@@ -23,7 +23,6 @@ import copy
 import functools
 import json
 import keyword
-import math
 import os
 import re
 import time
@@ -570,18 +569,6 @@ def _count_of_values(file, at):
     block = re.compile(r"[ \t]*\{").match(file.masked, closed + 1) is not None
     given = file.text[opened + 1 : closed].rstrip()
     return bool(given) + _flat(re.sub(r"(?<=\w)<[\w\s,.?*<>]*>(?=\()", "", file.masked[opened + 1 : closed])).count(",") - given.endswith(",") + block
-
-
-def _values_asked(file, at):
-    """(the fewest, the most) values that the function of Kotlin whose name is declared at [at] takes; None where no parameters are seen."""
-    called = _KOTLIN_CALL.match(file.masked, at)
-    if called is None or called.group(1) == "{":
-        return None
-    declared, before = _flat(file.masked[called.start(1) + 1 : file.closed_at(called.start(1))]).replace("->", "  "), None
-    while declared != before:
-        before, declared = declared, re.sub(r"<[^<>]*>", "", declared)  # ``Map<String, Int>``
-    asked = [each for each in declared.split(",") if each.strip()]
-    return sum("=" not in each and not re.match(r"\s*vararg\b", each) for each in asked), math.inf if re.search(r"\bvararg\b", declared) else len(asked)
 
 
 def _extended_by(heads):
@@ -2469,6 +2456,7 @@ class _Family:
     def __init__(self, graph, root, target, model):
         self.graph, self.root, self.target = graph, root, target
         self._heads, self._bare, self._files, self._with_companions = {}, {}, {}, {}  # see _head, _in_an_object, _companion_at
+        self._objects = {}  # see _object_at
         if len(target.lines) > 1 and target.lang in ("java", "kotlin"):
             around = [self._object_at(target.path, line, model) for line in target.lines]
             target.lines = tuple(line for line, each in zip(target.lines, around) if each == around[0])
@@ -2618,6 +2606,12 @@ class _Family:
 
     def _object_at(self, path, number, model):
         """The place of the brace of that object, or None."""
+        if (path, number) not in self._objects:
+            self._objects[path, number] = self._look_for_object(path, number, model)
+        return self._objects[path, number]
+
+    def _look_for_object(self, path, number, model):
+        """What _object_at keeps."""
         if path not in self._files:
             self._files[path] = _File(self.graph, path, model, 0, (self.target.name, "")) if _AN_OBJECT.search(S._read_text(path) or "") else None  # skipcq: PYL-W0212
         file = self._files[path]
@@ -2916,11 +2910,11 @@ class _KotlinCalls:
     def verdict(self, file, site):
         """(how sure it is that the call [site] is one of what is renamed, why); None where what is around it does not say."""
         at = _place_of(file, site)
-        if site["receiver"] is not None and self._is_on_an_object(file, at):
-            return OTHER, ""
         given, around = _values_given(file, at), self._looked_through(file, site, at)
-        if given is None or around is None:
+        if given is None:
             return None
+        if around is None:
+            return (OTHER, "") if self._is_on_an_object(file, at) or self._takes_another(file, at, given) else None
         groups = self._as_far_as_known(around)
         meant, told = self._meant(file, at, given, groups, False)
         if not told or len({self._ours(node) for node, _ in meant}) > 1:
@@ -2932,6 +2926,12 @@ class _KotlinCalls:
             return said.pop(), ""
         others = [self.rename._at(node) for node, _ in meant if self._ours(node) != EXACT]  # skipcq: PYL-W0212
         return UNSURE, f"it may as well be the one of {others[0]}"
+
+    def _takes_another(self, file, at, given):
+        """Whether what is [given] to the call at [at] of [file] surely fits none of the functions that are renamed, and does fit another."""
+        nodes = [*self.family.nodes, *self.rename.rivals]
+        fits = {self._ours(node) != OTHER for node in nodes if self._takes(file, at, given, node, True) != OTHER}
+        return fits == {False}
 
     @staticmethod
     def _as_far_as_known(around):
@@ -4535,7 +4535,7 @@ class _Rename:
     def _as_kotlin_does(self, file, site):
         """The verdict on a call of Kotlin by the name alone, through ``this`` or through the name of a class that the functions around it or of that
         give, see _KotlinCalls; None where they do not, and where a value of the name may be what is called."""
-        ours = self.rivals and not (self.target.is_class or self.local or self.extension)
+        ours = (self.rivals or site["receiver"] == "this") and not (self.target.is_class or self.local or self.extension)
         if file.lang != "kotlin" or site["kind"] != "call" or not ours:
             return None
         if site["receiver"] is None and any(first <= site["line"] <= last for first, last, _ in self._called_values(file)):
@@ -5348,6 +5348,8 @@ class _Rename:
             return OTHER, ""
         if not self._has_it(around):
             return self._in_one_without_it(file, site, around)
+        if file.lang == "java" and site["kind"] == "call" and self._means_an_inherited_one(file, site, around):
+            return OTHER, ""
         if site["receiver"] is None and file.lang == "kotlin" and self._means_one_further_out(file, site, caller):
             return UNSURE, "the nearest one of the name does not take as much as it is given there"
         return self._in_one_that_has_it(around)
@@ -5361,6 +5363,17 @@ class _Rename:
         said = {"java": r"([\w$]+)\s*\.\s*(?:this|super)\s*(?:\.|::)\s*(?:<[^()]*>\s*)?$", "kotlin": r"\bsuper(?:<[^()]*>)?@(\w+)\s*\.\s*$"}.get(file.lang)
         named = re.search(said, file.masked[max(0, at - 200) : at]) if said else None
         return named.group(1) if named else None
+
+    def _means_an_inherited_one(self, file, site, around):
+        """Whether a call of Java by the name alone or through ``this`` is of another method that the class [around] has from above, of the project or not, as
+        none of those that are renamed takes as many values as it gives."""
+        given = _count_of_values(file, _place_of(file, site))
+        above, outside = self.family.above(around)
+        has = [(each.path, symbol["s"]) for each in (around, *(up for up, _ in above)) for symbol in self.family.handed(each, around)]
+        ours = [place for place in has if place in self.family.rows]
+        if given is None or not ours or any(self._has_room_for(given, *place) for place in ours):
+            return False
+        return bool(outside) or any(self._has_room_for(given, *place) for place in has if place not in self.family.rows)
 
     def _means_one_further_out(self, file, site, caller):
         """Whether a call of Kotlin by the name alone may be of another one, of a class further out or of none, as those of what is renamed have
@@ -5381,10 +5394,14 @@ class _Rename:
         return node.scope in labels and bool(node.companion) or of_one and node.scope.rpartition(".")[0] in labels
 
     def _has_room_for(self, given, path, number):
-        """Whether the function of Kotlin that line [number] of [path] declares takes as many values as are [given]; True where that is not seen."""
+        """Whether the function of Kotlin or Java that line [number] of [path] declares takes as many values as are [given]; True where that is not
+        seen."""
         file = self._file_at(path)
-        asked = _values_asked(file, file.offset(number, max(0, self._declared_at(file, number)))) if file.lang == "kotlin" and number <= len(file.lines) else None
-        return asked is None or asked[0] <= given <= asked[1]
+        asked = _asked_by(file, file.offset(number, max(0, self._declared_at(file, number)))) if file.family == "jvm" and number <= len(file.lines) else None
+        if asked is None:
+            return True
+        needed = sum(not left_out and not many for _, _, left_out, many in asked)
+        return needed <= given and (given <= len(asked) or any(many for *_, many in asked))
 
     def _in_one_without_it(self, file, site, around):
         """The verdict on such a use in the class [around] of the [file], which has none of the family's."""
