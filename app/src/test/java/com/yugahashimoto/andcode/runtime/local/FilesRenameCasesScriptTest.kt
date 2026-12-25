@@ -105,7 +105,7 @@ class FilesRenameCasesScriptTest : FilesScriptProject() {
     fun `JavaScript and TypeScript`() = check("javascript", count = 96)
 
     @Test
-    fun `Kotlin and Java`() = check("jvm", count = 138)
+    fun `Kotlin and Java`() = check("jvm", count = 147)
 
     @Test
     fun `Go`() = check("go", count = 7)

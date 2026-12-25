@@ -976,6 +976,10 @@ _JVM_TYPED = rf"(?:({_JVM_WORDS})(?:<[^;(){{}}]*>)?((?:\s*\[\s*\]|\s*\.\.\.)*)|v
 _JVM_OF_TYPES = re.compile(r"<(?:[^<>;={}]|->|<(?:[^<>;={}]|->|<[^<>;={}]*>)*>)*>")
 _CONSTANT = re.compile(r"[A-Z][A-Z\d_$]*")
 _AN_OBJECT = re.compile(r"\bnew\s+[\w$.]+\s*(?:<[^()]*>)?\s*\(|\bobject\s*[:{]")  # what may start an object without a name in Java or Kotlin
+_KOTLIN_MODIFIER = r"(?:@[\w.:]+(?:\([^()\n]*\))?|public|private|protected|internal|open|abstract|final|sealed|data|enum|annotation|inner|value|inline|noinline|crossinline|override|lateinit|const|suspend|operator|infix|tailrec|external|expect|actual|companion|fun)"
+_KOTLIN_MARKS = re.compile(rf"\s*(?:{_KOTLIN_MODIFIER}\s*)+")  # a line of nothing but modifiers and annotations
+_KOTLIN_DECLARES = re.compile(rf"(?:^|(?<=[;{{}}]))([ \t]*)((?:{_KOTLIN_MODIFIER}\s+)*)(fun|va[lr]|init|constructor|(?:class|interface|typealias)(?=\s+[\w`])|object(?=\s+\w)|(?<=companion )object)\b", re.MULTILINE)
+_KOTLIN_TYPES = ("class", "interface", "object")
 _KOTLIN_OBJECT = re.compile(rf"\bobject\s*(?::({_KOTLIN_NONE_ELSE}))?$")
 _JAVA_OF_TYPES = re.compile(r"<(?:[^<>;={}&|]|<(?:[^<>;={}&|]|<[^<>;={}&|]*>)*>)*>")
 _JAVA_SIGNS = re.compile(r"&&|\|\||->|::|[=!<>]=|[?:,;=&|^]")
@@ -1888,10 +1892,11 @@ def _js_hands_on(file, is_home, by_default, may_load, is_named, given=()):
 # ----------------------------------------------------------------------------- a file that has the name
 
 
-_NO_BLOCK_OF = {"catch", "do", "else", "finally", "for", "get", "if", "init", "set", "try", "when", "while"}  # what stands before a brace of Kotlin and is no function
+_NO_BLOCK_OF = {"catch", "constructor", "do", "else", "finally", "for", "get", "if", "init", "set", "super", "this", "try", "when", "while"}  # what stands before a brace of Kotlin and is no function
 _TYPE_BEFORE = re.compile(r"[:<]\s*$|\b(?:is|as\??|new|instanceof|extends|implements|throws|class|interface|object|record)\s+$")
 _TYPE_AFTER = re.compile(r"\s*(?:\(|<|::|\.|\[\s*\]|\s\w)")
 MARKUP = (".js", ".jsx", ".mjs", ".cjs", ".tsx")  # the files that may have JSX; in a .ts file "<" is never a tag's
+_KOTLIN_GOES_ON = re.compile(r"\s*(?:[.?:&|+*/<=>,)}\]{-]|(?:else|as|is|by|where|get|set|(?:private|protected|internal)\s+set)\b)")  # a line that goes on with the declaration above it
 _CONTINUES = re.compile(r"\s*(?:\?\.|!!\.|\.|::)?\s*$")  # a line up to a name that goes on from the line before it
 
 
@@ -1943,6 +1948,7 @@ class _File:
         self.tokens = [part[:2] for part in read] if self.split else [m.span() for m in graph._token_regex(self.lang).finditer(self.text) if m.group() not in "{}"]  # skipcq: PYL-W0212
         self.python = self._parsed(*names) if self.lang == "python" else None
         self._masked = self._plain = self._brackets = None
+        self._declarations = self._classes = None  # see kotlin_declarations, kotlin_classes
 
     def _parsed(self, name, new):
         held = self.graph._kept("names of a Python file")  # skipcq: PYL-W0212
@@ -2198,7 +2204,119 @@ class _File:
             elif re.search(rf"\b(?:class|interface|object)\s+\w{_KOTLIN_NONE_ELSE}$", head):
                 return
 
-    def blocks_around(self, offset):
+    @property
+    def kotlin_declarations(self):
+        """{where the bracket around it opens: [(place, keyword, modifiers, how far its line is set in)]} of what a file of Kotlin declares."""
+        if self._declarations is None:
+            self._declarations = {}
+            for found in _KOTLIN_DECLARES.finditer(self.masked):
+                held = found.start(3), found.group(3), found.group(2), len(found.group(1))
+                self._declarations.setdefault(self.brackets.around(found.start(3)), []).append(held)
+        return self._declarations
+
+    def kotlin_declaration(self, opened, at):
+        """What stands in the bracket at [opened] of a file of Kotlin and declares the thing that the place [at] is in, as in
+        [kotlin_declarations]; None where that is in none."""
+        declared = self.kotlin_declarations.get(opened, ())
+        found = declared[bisect.bisect_left(declared, (at,)) - 1] if declared and declared[0][0] < at else None
+        if found is None:
+            return None
+        *_, last = first, *after = _flat(self.masked[found[0] : at]).split("\n")
+        for line in after[:-1] if last is not first and not last.strip() else after:
+            if line.strip() and len(line) - len(line.lstrip()) <= found[3] and not _KOTLIN_GOES_ON.match(line):
+                return None  # a statement after it
+        return found
+
+    def kotlin_body(self, declared):
+        """Where the brace of the class opens that is [declared], one of [kotlin_declarations]; -1 where it has none."""
+        rest = _flat(self.masked[declared[0] : declared[0] + 5_000])
+        head = re.match(r"[^{}]*(?=\{)", rest)
+        return declared[0] + head.end() if head and not _KOTLIN_DECLARES.search(head.group(), 1) else -1
+
+    @property
+    def kotlin_classes(self):
+        """{where its brace opens: (what it is declared as, see [kotlin_declarations], where the bracket around that opens)} of each class with a body."""
+        if self._classes is None:
+            types = [(each, around) for around, declared in self.kotlin_declarations.items() for each in declared if each[1] in _KOTLIN_TYPES]
+            self._classes = {self.kotlin_body(each): (each, around) for each, around in types}
+            self._classes.pop(-1, None)
+        return self._classes
+
+    def kotlin_class_of(self, node):
+        """Where the brace of the class [node] of this file opens, -1 where it has none or is not found."""
+        first, last = self.offset(node.line, 0), self.starts[min(max(node.end or 0, node.line), len(self.lines))]
+        named = re.compile(rf"\w+\s+`?{re.escape(node.name)}`?(?![\w$])")
+        return min((opened for opened, (held, _) in self.kotlin_classes.items() if first <= held[0] < last and named.match(self.masked, held[0])), default=-1)
+
+    def is_companion(self, opened):
+        """Whether the brace at [opened] of a file of Kotlin is that of a companion object."""
+        held = self.kotlin_classes.get(opened)
+        return held is not None and held[0][1] == "object" and re.search(r"\bcompanion\s", held[0][2]) is not None
+
+    def kotlin_scopes(self, at):
+        """
+        What gives the code of Kotlin at the place [at] an object to run on, from the inside out, up to the top of the file: ("block", where it
+        opens, as [blocks_around] says it), ("extension", where it is declared, the names of the class it is one of), ("object", where it opens,
+        the names of what one without a name stands on), and ("class", where it opens, "" where there is an object of it, "none" in a class inside
+        that is no inner one, "before" where its body has not begun: in its head, in what lists the values of an enum).
+        """
+        inside, none = "", False  # what was come from, and whether there is no object of the classes further out
+        while True:
+            opened = self.brackets.around(at)
+            declared = self.kotlin_declaration(opened, at)
+            in_a_type = declared is not None and declared[1] in _KOTLIN_TYPES
+            if in_a_type and inside != "class":
+                yield "class", self.kotlin_body(declared), "before"
+            none = none or in_a_type and opened in self.kotlin_classes and re.search(r"\binner\s", declared[2]) is None
+            words = self._extends_there(declared, at)
+            if words:
+                yield "extension", declared[0], words
+            if opened < 0:
+                return
+            inside = self._kind_of_brace(opened) if self.masked[opened] == "{" else ""
+            if inside:
+                yield self._scope_of_brace(inside, opened, "before" if self._is_before_it(opened, declared, at) else "none" if none else "")
+            at = opened
+
+    def _extends_there(self, declared, at):
+        """The names of the class that the function or the value [declared] around the place [at] is an extension of; None for anything else."""
+        return None if declared is None or declared[1] in _KOTLIN_TYPES else _runs_its_code_on(_flat(self.masked[declared[0] : at]))
+
+    def _is_before_it(self, opened, declared, at):
+        """Whether the code at the place [at] of what is [declared] in the brace at [opened] comes before there is an object of the class there."""
+        if declared is not None:
+            return declared[1] == "constructor" and self.masked[at : at + 1] != "{"
+        return opened in self.kotlin_classes and self._is_in_the_entries(opened, at)
+
+    def _scope_of_brace(self, kind, opened, how):
+        """What [kotlin_scopes] gives of the brace at [opened], which is of the [kind] that _kind_of_brace says, and for a class as it says [how]."""
+        if kind == "object":
+            return kind, opened, _stands_on(_KOTLIN_OBJECT.search(_flat(self.head_of(opened))))
+        if kind == "block":
+            return kind, opened, self._block_at(opened)
+        return ("class", opened, how) if kind == "class" else ("class", self.brackets.around(opened), "")
+
+    def _kind_of_brace(self, opened):
+        """What the brace at [opened] of a file of Kotlin opens: "class", "object" (without a name), "entry" of an enum, "block" or ""."""
+        if opened in self.kotlin_classes:
+            return "class"
+        if self.object_made_at(opened) is not None:
+            return "object"
+        around = self.brackets.around(opened)
+        if around in self.kotlin_classes and self.kotlin_declaration(around, opened) is None and self._is_in_the_entries(around, opened):
+            return "entry"
+        return "block" if self._block_at(opened) else ""
+
+    def _is_in_the_entries(self, opened, at):
+        """Whether the place [at] of a file of Kotlin stands among the values that the enum lists whose brace is at [opened]."""
+        enum = re.search(r"\benum\s", self.kotlin_classes[opened][0][2]) is not None
+        return enum and ";" not in _flat(self.masked[opened + 1 : at])
+
+    def _block_at(self, opened):
+        """The function that is given the block of Kotlin which the brace at [opened] opens, as [blocks_around] says it; None for none."""
+        return next(self.blocks_around(opened + 1, True), None)
+
+    def blocks_around(self, offset, one=False):
         """(the function, what stands before its name, what it is given in brackets) for each block of Kotlin that the place [offset]
         is in and that a function is given, ``value.apply {``, from the inside out, up to the body of a function or a class."""
         while True:
@@ -2221,6 +2339,8 @@ class _File:
             named = re.search(r"([A-Za-z_]\w*)\s*(?:<[^()]*>)?$", head)
             if named and named.group(1) not in _NO_BLOCK_OF:
                 yield named.group(1), head[: named.start()], given
+            if one:
+                return
 
     def _opened_at(self, closed):
         """Where the bracket that closes at [closed] is opened, or -1."""
@@ -2348,7 +2468,7 @@ class _Family:
 
     def __init__(self, graph, root, target, model):
         self.graph, self.root, self.target = graph, root, target
-        self._heads, self._bare, self._files = {}, {}, {}  # see _head, _in_an_object
+        self._heads, self._bare, self._files, self._with_companions = {}, {}, {}, {}  # see _head, _in_an_object, _companion_at
         if len(target.lines) > 1 and target.lang in ("java", "kotlin"):
             around = [self._object_at(target.path, line, model) for line in target.lines]
             target.lines = tuple(line for line, each in zip(target.lines, around) if each == around[0])
@@ -2380,14 +2500,27 @@ class _Family:
         owner = next((s for s in model["syms"] if s["k"] in graph.CLASS_KINDS and graph._label(s) == target.scope), None)  # skipcq: PYL-W0212
         node = graph.Node(target.path, owner, target.lang) if owner is not None else None
         if self._alone(owner):
-            if node is not None:
-                self._take_overloads(node)
-                self._hand_down(node)
+            self._take_all_of(node)
+        elif node is not None and self._nameless(target.path, target.line) is not None:
+            self._of_a_companion(node)
         elif node is not None:
             self._grow([(node, EXACT)])
             self.overrides = any(self.handed(each, node) for each, _ in self.above(node)[0])
         else:
             self._stand_on(self._written_as(model))
+
+    def _take_all_of(self, owner):
+        """The same for a method of the class [owner] that none overrides; None for no class."""
+        if owner is not None:
+            self._take_overloads(owner)
+            self._hand_down(owner)
+
+    def _of_a_companion(self, owner):
+        """The same for a method of a companion without a name that no tree read, which seems to be one of the class [owner] around it."""
+        self._take_overloads(owner)
+        self._count_in(owner, EXACT)
+        above = self.companion_of(*self._companion_at(self.target.path, self.target.line))
+        self._stand_on([each for words in above for each in self.meant(".".join(words), self.target.path)])
 
     def _stand_on(self, written):
         """The same for a method of an object that is made of the classes [written], [(class, how sure)]."""
@@ -2465,8 +2598,10 @@ class _Family:
                 self._bare[path] = self.graph.without_comments(S._read_text(path) or "", self.graph._language(path)).split("\n")  # skipcq: PYL-W0212
             line = "".join(self._bare[path][number - 1 : number])
             named = re.search(rf"(?<![\w$]){re.escape(name or self.target.name)}(?![\w$])", line)
-            before = "\n".join([*self._bare[path][max(0, number - 4) : number - 1], line[: named.start()] if named else line])
-            self._heads[path, number] = re.split(r"[;{}]", before)[-1]
+            above = self._bare[path][max(0, number - 4) : number - 1]
+            if self.graph._language(path) == "kotlin":  # skipcq: PYL-W0212  # nothing ends the line before there
+                above = above[len(above) - next((at for at, each in enumerate(reversed(above)) if not _KOTLIN_MARKS.fullmatch(each)), len(above)) :]
+            self._heads[path, number] = re.split(r"[;{}]", "\n".join([*above, line[: named.start()] if named else line]))[-1]
         return self._heads[path, number]
 
     def _made_of(self, model):
@@ -2498,6 +2633,37 @@ class _Family:
     def is_of_an_object(self, node):
         """Whether the definition [node] is that of an object without a name in what it is said to stand in."""
         return node.lang in ("java", "kotlin") and self._object_with(node.path, node.line, self._model(node.path)) is not None
+
+    def is_in_a_companion(self, node):
+        """Whether the definition [node] of Kotlin is declared straight in a companion object."""
+        return node.lang == "kotlin" and self._companion_at(node.path, node.line) is not None
+
+    def _companion_at(self, path, number):
+        """(the file, the place of its brace) of the companion object of Kotlin that line [number] of the file [path] declares the method in, or None."""
+        if path not in self._with_companions:
+            text = S._read_text(path) or ""  # skipcq: PYL-W0212
+            self._with_companions[path] = _File(self.graph, path, self._model(path), 0, (self.target.name, "")) if re.search(r"\bcompanion\s", text) else None
+        file = self._with_companions[path]
+        if file is None or number > len(file.lines):
+            return None
+        named = re.search(rf"\b{re.escape(self.target.name)}\b", file.line(number))
+        opened = file.brackets.around(file.offset(number, named.start() if named else 0))
+        return (file, opened) if file.is_companion(opened) else None
+
+    def _nameless(self, path, number):
+        """The place of the brace of that companion where it has no name and is no class of the file's model, so that what it has seems to be of the class
+        around it; None for any other."""
+        at = self._companion_at(path, number) if path.endswith((".kt", ".kts")) else None
+        if at is None or _name_at(*at) or any(each["n"] == "Companion" and each["s"] <= number <= (each["e"] or each["s"]) for each in at[0].model["syms"]):
+            return None
+        return at[1]
+
+    @staticmethod
+    def companion_of(file, opened):
+        """[the names, in their parts] of what the companion whose brace is at [opened] in [file] stands on."""
+        head = re.sub(r"\bobject\s+`?\w+`?", "object", _flat(file.masked[file.kotlin_classes[opened][0][0] : opened]).rstrip())
+        made = _KOTLIN_OBJECT.search(head)
+        return _stands_on(made) if made else []
 
     def below_of(self, node):
         """The classes of the project below [node]."""
@@ -2589,7 +2755,8 @@ class _Family:
         found = [s for s in model["syms"] if s["n"] == name and s["sc"] == node.label and s["k"] not in self.graph.CLASS_KINDS]
         if node.lang not in ("java", "kotlin"):
             return found
-        return [s for s in found if _holds(node, s["s"]) and self._object_with(node.path, s["s"], model) is None]
+        among = self._nameless(self.target.path, self.target.line) is not None  # those of a companion are none of an object of its class
+        return [s for s in found if _holds(node, s["s"]) and self._object_with(node.path, s["s"], model) is None and (self._nameless(node.path, s["s"]) is not None) == among]
 
     def _count_in(self, node, level):
         self.types[node.path, node.label] = node
@@ -2647,6 +2814,542 @@ class _Family:
         return [(each.node, min(level, each.level)) for each in found if each.node is not None]
 
 
+# ----------------------------------------------------------------------------- what a call of Kotlin by the name alone means
+
+
+_KOTLIN_WHOLE = {"Int", "Long", "Short", "Byte", "UInt", "ULong", "UShort", "UByte"}
+_KOTLIN_BROKEN = {"Float", "Double"}
+_KOTLIN_NUMBERS = _KOTLIN_WHOLE | _KOTLIN_BROKEN
+_KOTLIN_ABOVE = {**{each: {"Number", "Comparable"} for each in _KOTLIN_NUMBERS}, "String": {"CharSequence", "Comparable"}, "Char": {"Comparable"}, "Boolean": {"Comparable"}}
+_KOTLIN_HOLDERS = {f"{kind}{each}" for each in ("List", "Set", "Map", "Collection") for kind in ("", "Mutable")} | {"Array", "Sequence", "Iterable"}
+_KOTLIN_KNOWN = _KOTLIN_ABOVE.keys() | _KOTLIN_HOLDERS | {"CharSequence", "Number", "Comparable", "Unit"}  # the types that no class of a project is one of
+_JAVA_PLAIN = {"int": "Int", "long": "Long", "short": "Short", "byte": "Byte", "float": "Float", "double": "Double", "boolean": "Boolean", "char": "Char", "Integer": "Int", "Character": "Char", "Object": "Any"}
+_KOTLIN_WRITTEN = (  # (what a value is written as, its type; "whole" for a number that may be of any type of whole ones)
+    (re.compile(r"-?\s*(?:0[xXbB])?\d[\d_a-fA-F]*"), "whole"),
+    (re.compile(r"-?\s*(?:0[xXbB])?\d[\d_a-fA-F]*L"), "Long"),
+    (re.compile(r"-?\s*[\d_]*\.\d[\d_]*(?:[eE][+-]?\d+)?"), "Double"),
+    (re.compile(r"-?\s*[\d_]*\.?\d[\d_]*[fF]"), "Float"),
+    (re.compile(r'"(?:[^"\\\n]|\\.)*"(?:\s*\+.*)?|"""(?:(?!""").)*"""', re.DOTALL), "String"),
+    (re.compile(r"'(?:[^'\\\n]|\\[^\n]+)'"), "Char"),
+    (re.compile(r"true|false"), "Boolean"),
+    (re.compile(r"null"), "null"),
+    (re.compile(r"\{.*\}?|(?:[\w.]+)?::\w+", re.DOTALL), "->"),
+)
+
+
+def _cut(file, opened):
+    """[(first, after the last)] of the places of what stands between the brackets that open at [opened] in a file of Kotlin or Java, cut at
+    its commas but for those between the signs of a type, ``Map<String, Int>``."""
+    first = opened + 1
+    flat, before = _flat(file.masked[first : file.closed_at(opened)]).replace("->", "  "), None
+    while flat != before:
+        before, flat = flat, re.sub(r"(?<=\w)<[^<>]*>", lambda each: "_" * len(each.group()), flat)
+    ends = [found.start() for found in re.finditer(",", flat)] + [len(flat)]
+    return [(first + start, first + end) for start, end in zip([0, *(end + 1 for end in ends)], ends) if file.text[first + start : first + end].strip()]
+
+
+def _values_given(file, at):
+    """[(the name it is given by or "", what is given)] of the call of Kotlin whose name begins at [at]; None for no call. A block after the
+    brackets comes last, by the name "{"."""
+    called = _KOTLIN_CALL.match(file.masked, at)
+    if called is None:
+        return None
+    if called.group(1) == "{":
+        return [("{", "{")]
+    opened, given = called.start(1), []
+    for first, last in _cut(file, opened):
+        named = re.match(r"\s*(\w+)\s*=(?!=)", file.masked[first:last])
+        given.append((named.group(1) if named else "", file.text[first + (named.end() if named else 0) : last].strip()))
+    return given + [("{", "{")] * (re.compile(r"[ \t]*\{").match(file.masked, file.closed_at(opened) + 1) is not None)
+
+
+def _asked_by(file, at):
+    """[(name, type, whether it may be left out, whether it takes any number)] of the function of Kotlin or Java whose name is declared at
+    [at]; None where they are not seen."""
+    called = _KOTLIN_CALL.match(file.masked, at)
+    if called is None or called.group(1) == "{":
+        return None
+    asked = []
+    for first, last in _cut(file, called.start(1)):
+        written = re.sub(r"@[\w.:]+(?:\([^()]*\))?\s*|\b(?:final|crossinline|noinline)\s+", "", file.masked[first:last]).strip()
+        if file.lang == "java":
+            named = re.fullmatch(r"(.*?)(\.\.\.)?\s*\b(\w+)", written, re.DOTALL)
+            asked.append((named.group(3), _JAVA_PLAIN.get(named.group(1).strip(), named.group(1).strip()), False, bool(named.group(2))) if named else ("", "", False, False))
+            continue
+        named = re.match(r"(vararg\s+)?(\w+)\s*:\s*((?:->|[^=])*)(=)?", written)
+        asked.append((named.group(2), re.sub(r"\s+", " ", named.group(3)).strip(), bool(named.group(4)), bool(named.group(1))) if named else ("", "", False, False))
+    return asked
+
+
+class _KotlinCalls:
+    """
+    What a call of Kotlin by the name alone, through ``this`` or through the name of a class means, as Kotlin looks it up: of the functions of the name that are around it,
+    from the inside out, the first that can be seen from there and takes what it is given. [rename] is the _Rename that weighs the call.
+    """
+
+    def __init__(self, rename):
+        self.rename, self.family, self.graph = rename, rename.family, rename.graph
+        self._at, self._extending, self._asked = {}, [], {}
+        for node in [*self.family.nodes, *rename.rivals]:
+            home = self._home(node)
+            (self._at.setdefault(home, []) if home[1] is not None else self._extending).append(node)
+
+    def _file(self, node):
+        return self.rename._file_at(node.path)  # skipcq: PYL-W0212
+
+    def _place(self, node):
+        """The place of the name in the line that declares [node]."""
+        return self._file(node).offset(node.line, max(0, self.rename._declared_at(self._file(node), node.line)))  # skipcq: PYL-W0212
+
+    def _home(self, node):
+        """(the path, where the bracket opens) of what the definition [node] stands straight in, for one of Java the name of its class instead,
+        and None for an extension: that is one of what it extends."""
+        if node.lang != "kotlin":
+            return node.path, node.scope
+        if self.rename._extends(node):  # skipcq: PYL-W0212
+            return node.path, None
+        return node.path, self._file(node).brackets.around(self._place(node))
+
+    def verdict(self, file, site):
+        """(how sure it is that the call [site] is one of what is renamed, why); None where what is around it does not say."""
+        at = _place_of(file, site)
+        if site["receiver"] is not None and self._is_on_an_object(file, at):
+            return OTHER, ""
+        given, around = _values_given(file, at), self._looked_through(file, site, at)
+        if given is None or around is None:
+            return None
+        groups = self._as_far_as_known(around)
+        meant, told = self._meant(file, at, given, groups, False)
+        if not told or len({self._ours(node) for node, _ in meant}) > 1:
+            meant, told = self._meant(file, at, given, groups, True)
+        said = {self._ours(node) for node, _ in meant}
+        if not told or not said:
+            return None
+        if len(said) == 1 and UNSURE not in said:
+            return said.pop(), ""
+        others = [self.rename._at(node) for node, _ in meant if self._ours(node) != EXACT]  # skipcq: PYL-W0212
+        return UNSURE, f"it may as well be the one of {others[0]}"
+
+    @staticmethod
+    def _as_far_as_known(around):
+        """[each] of the things [around] a call up to the first that is not known, None: what is further out counts only where the call is surely of
+        one before that."""
+        groups = []
+        for group in around:
+            groups.append(group)
+            if group is None:
+                break
+        return groups
+
+    def _is_on_an_object(self, file, at):
+        """Whether the call at the place [at] of [file] is on a value that is declared as the class around the companion which the renamed method is of,
+        or on one made there: that has none of what the companion has."""
+        target = self.rename.target
+        on = re.search(r"(?:(?<![\w$)\]>.?!:])(\w+)|(?<![\w$.])([A-Z]\w*)\s*\((?:[^()]|\([^()]*\))*\))\s*[?!]{0,2}\.\s*$", file.masked[max(0, at - 200) : at])
+        if on is None or not self.family.is_in_a_companion(target):
+            return False
+        owner = self._file(target)
+        around = owner.kotlin_classes[self._home(target)[1]][1]
+        return (on.group(2) or self._declared_as(file, at, on.group(1))) == (_name_at(owner, around) if around >= 0 else "")
+
+    def _looked_through(self, file, site, at):
+        """What the call [site] at the place [at] is looked for in, see _around and _of_a_type; None for one on a value."""
+        before = file.masked[max(0, at - 200) : at]
+        itself = re.search(r"(?<![\w$.])this(@\w+)?\s*\.\s*$", before)
+        if itself:
+            return self._around(file, site, at, itself.group(1) or "@")
+        named = re.search(r"(?<![\w$)\]>.?!:])((?:\w+\s*\.\s*)*[A-Z]\w*)\s*\.\s*$", before)
+        if named:
+            return self._of_a_type(file, at, _words_of(named.group(1)))
+        return self._around(file, site, at, None) if site["receiver"] is None else None
+
+    def _ours(self, node):
+        return self.family.rows.get((node.path, node.line), OTHER)
+
+    def _meant(self, file, at, given, groups, typed):
+        """([(definition, how sure)] of those of the [groups] that the call at [at] may mean, by how many values are [given] to it, and where it
+        is [typed] by their types; whether there is none that is not known)."""
+        found, before, named = [], set(), any(name not in ("", "{") for name, _ in given)
+        for group in groups:
+            if group is None:
+                return found, False
+            fits = [(node, sure) for node, sure in self._fitting(file, at, given, group, typed) if self._signature(node, named) not in before]
+            found += fits
+            if any(sure == EXACT for _, sure in fits):
+                break
+            before |= {self._signature(node, named) for node, _ in fits if (node, EXACT) in group} - {None}
+        return found, True
+
+    def _fitting(self, file, at, given, group, typed):
+        """Those of the [group] that take what is [given], and how sure it is that it is meant for them."""
+        fits = [(node, min(sure, self._takes(file, at, given, node, typed))) for node, sure in group]
+        fits = [(node, sure) for node, sure in fits if sure != OTHER]
+        if len({self._ours(node) for node, _ in fits}) < 2:
+            return fits
+        exactly = [(node, sure) for node, sure in fits if len(self._asked_of(node) or ()) == len(given)]
+        return exactly if any(sure == EXACT for _, sure in exactly) else fits  # before one that has more, which may be left out
+
+    def _asked_of(self, node):
+        """What the function [node] takes, see _asked_by."""
+        key = node.path, node.line
+        if key not in self._asked:
+            self._asked[key] = _asked_by(self._file(node), self._place(node))
+        return self._asked[key]
+
+    def _signature(self, node, named):
+        """What the function [node] takes, as far as it says whether another takes the same, with the names where the call is [named] by them: None
+        where that is not seen."""
+        asked = self._asked_of(node)
+        if asked is None or any(not kind or self._is_open(kind) for _, kind, _, _ in asked):
+            return None
+        return tuple((name if named else "", *rest) for name, *rest in asked)
+
+    @staticmethod
+    def _is_open(kind):
+        """Whether the type written as [kind] may be a parameter of the function or the class, ``T``."""
+        return re.search(r"(?<![\w.])[A-Z](?:\d|[A-Z]*)(?![\w.])", kind) is not None
+
+    # -- what stands around a call
+
+    def _of_a_type(self, file, at, words):
+        """[(definition, how sure it is that it is there)] of each thing that has what is called on the type which the names [words] are of: an object,
+        or the companion of a class; None for one of which it is not known what it has."""
+        meant = self.family.meant(".".join(words), file.path)
+        if len(meant) != 1 or meant[0][0].lang != "kotlin":
+            yield None
+            return
+        node, sure = meant[0]
+        owner = self._file(node)
+        opened = owner.kotlin_class_of(node)
+        if opened >= 0 and owner.kotlin_classes[opened][0][1] != "object":
+            yield self._of_companions(file, at, owner, opened, sure)
+        else:
+            found = self._of_the_class(file, at, node, sure, True) if opened >= 0 else None
+            yield found and found[0]
+
+    def _around(self, file, site, at, label):
+        """The same of each thing around the place [at] that can have the name, from the inside out: of all for a use by the name alone, of the first
+        that is an object for the [label] "@", ``this.``, and of the class of that name for another, ``this@App.``."""
+        if label is None:
+            yield from self._within_the_functions(file, at)
+        if self._is_asked_what_it_is(file, at):
+            yield None
+            return
+        for kind, where, what in self._scopes(file, site, at, label):
+            if kind == "":
+                yield None
+            elif kind == "class":
+                yield from self._of_a_class(file, at, where, what)
+            else:
+                yield from self._of_an_object(file, at, kind, where, what)
+        if label is None:
+            yield from self._at_the_top(file, at)
+
+    def _scopes(self, file, site, at, label):
+        """What _File.kotlin_scopes gives, as far as the [label] says that it is meant, see _around: for a block, the classes that it runs on, see
+        _run_on, and none for one that runs on nothing; ("", 0, "") where nothing is meant."""
+        found = False
+        for kind, where, what in file.kotlin_scopes(at):
+            if label not in (None, "@") and (kind != "class" or where < 0 or _name_at(file, where) != label[1:]):
+                continue
+            what = self._run_on(file, site, what) if kind == "block" else what
+            if kind == "block" and what == ():
+                continue
+            yield kind, where, what
+            found = found or what != "before"
+            if found and label is not None:
+                return
+        if label is not None:
+            yield "", 0, ""
+
+    def _within_the_functions(self, file, at):
+        """The functions that those around the place [at] have for themselves, before it: they come before all else."""
+        opened = file.brackets.around(at)
+        while opened >= 0:
+            mine = [(node, EXACT) for node in self._at.get((file.path, opened), ()) if opened not in file.kotlin_classes and self._place(node) < at]
+            if mine and file.object_made_at(opened) is None:
+                yield mine
+            opened = file.brackets.around(opened)
+
+    @staticmethod
+    def _is_asked_what_it_is(file, at):
+        """Whether the function around the place [at] asks before it what ``this`` is, which then has what that has."""
+        opened, declared = file.brackets.around(at), None
+        while declared is None and opened >= 0:
+            declared = file.kotlin_declaration(opened, at)
+            at, opened = (at, opened) if declared else (opened, file.brackets.around(opened))
+        return declared is not None and re.search(r"\bthis(?:@\w+)?\s*(?:\bas\b|!?\bis\b)|\bwhen\s*\(\s*this\b", file.masked[declared[0] : at]) is not None
+
+    def _of_a_class(self, file, at, opened, how):
+        """The same of the class whose brace is at [opened], where the code has an object of it or not, see kotlin_scopes: its own and those of what
+        it stands on, then those of its companion and of theirs."""
+        if opened < 0:
+            return
+        (_, keyword, *_), _ = file.kotlin_classes[opened]
+        node = self._class_at(file, opened)
+        above = self._above(file, opened, node)
+        if above is None:
+            yield None
+            return
+        if how == "" or how == "none" and keyword == "object":
+            yield self._seen(file, at, self._members(node, (file.path, opened), above))
+            yield self._extensions(file, at, {_name_at(file, opened), *(each.name for each, _ in above)})
+        yield self._of_companions(file, at, file, opened, EXACT)
+        for up, sure in above:
+            if up.lang == "kotlin":
+                yield self._of_companions(file, at, self._file(up), self._file(up).kotlin_class_of(up), sure)
+
+    def _of_companions(self, file, at, owner, opened, sure):
+        """The functions of the companion of the class whose brace is at [opened] in the file [owner], as they are seen from the place [at] of [file]."""
+        found = []
+        for inside in [each for each, (_, around) in owner.kotlin_classes.items() if around == opened and owner.is_companion(each)] if opened >= 0 else ():
+            above = self._above(owner, inside, self._class_at(owner, inside))
+            if above is None:
+                return None
+            found += [(node, min(sure, there)) for node, there in self._seen(file, at, self._members(None, (owner.path, inside), above))]
+        return found
+
+    def _of_an_object(self, file, at, kind, where, what):
+        """The same of an object without a name that is made of the classes [what] with its brace at [where], of the class [what] that an extension is
+        of, or of the classes [what], as _run_on gives them, that a block runs on."""
+        named = {"block": [], "object": what, "extension": [what]}[kind]
+        classes = what if kind == "block" else [each for words in named for each in self.family.meant(".".join(words), file.path)]
+        own = [(node, EXACT) for node in self._at.get((file.path, where), ())] if kind == "object" else []
+        of_each = [self._of_the_class(file, at, node, sure, kind != "object") for node, sure in classes or ()]
+        if classes is None or None in of_each:
+            yield None
+            return
+        yield own + [each for members, _ in of_each for each in members]
+        yield self._extensions(file, at, {words[-1] for words in named}.union(*(names for _, names in of_each)))
+
+    def _of_the_class(self, file, at, node, sure, outside):
+        """([(definition, how sure)] of what the class [node], which is as [sure] the one meant, has of the name and can be seen from the place [at] of
+        [file], [outside] of it or not; the names of it and of what it stands on); None where that is not known."""
+        opened = self._file(node).kotlin_class_of(node) if node.lang == "kotlin" else node.label
+        above = self._above(self._file(node), opened, node)
+        members = None if above is None else self._seen(file, at, self._members(node, (node.path, opened), above), outside)
+        return None if members is None else ([(each, min(sure, there)) for each, there in members], {node.name, *(up.name for up, _ in above)})
+
+    def _run_on(self, file, site, block):
+        """[(class, how sure)] of what the [block] of Kotlin runs on, see _File.blocks_around: () for one that runs on nothing, None where that is not
+        told or is no class of the project."""
+        rename = self.rename
+        on = rename._runs_on(file, *block)  # skipcq: PYL-W0212
+        if on is None:
+            return ()
+        if block[0] in _BLOCKS_OF_A_VALUE:
+            caller = rename._around(file, site)  # skipcq: PYL-W0212
+            ways = rename._classes_of(file, _handed_to(*block), site, caller)  # skipcq: PYL-W0212
+            scope = "" if caller.kind == "file" else caller.label
+            found = [self.family.bases.named(*rename._where(file, words, scope)) if words else [] for words in ways]  # skipcq: PYL-W0212
+        else:
+            found = [self.family.meant(on, file.path)] if on else []
+        if len(found) != 1 or not found[0] or any(node is None for node, _ in found[0]):
+            return None
+        return found[0]
+
+    def _at_the_top(self, file, at):
+        """The functions at the top of a file that the place [at] of [file] can mean, and those it imports: by their names, of its package, and with all
+        of another."""
+        name = self.rename.name
+        brought = [(fq.split("."), wildcard) for fq, alias, wildcard in file.model.get("imp", []) if wildcard or (alias or fq.rpartition(".")[2]) == name]
+        by_name = [self._imported(parts) for parts, wildcard in brought if not wildcard]
+        if None in by_name:
+            yield None
+            return
+        yield [each for some in by_name for each in some]
+        yield [(node, EXACT) for node in self._beside(file)]
+        yield [each for parts, wildcard in brought if wildcard for each in self._imported([*parts, name]) or ()]
+        yield self._extensions(file, at, set())
+
+    def _beside(self, file):
+        """The functions of the package of [file] at the top of a file, but for those that are another file's own."""
+        package, tops = file.model.get("pkg", ""), [node for (_, home), nodes in self._at.items() if home in (-1, "") for node in nodes]
+        return [node for node in tops if self.rename._package(node) == package and (node.path == file.path or not self.family.is_private(node))]  # skipcq: PYL-W0212
+
+    def _imported(self, parts):
+        """The same of an import of the whole name [parts]; None where it brings in something that is not known."""
+        nodes = [node for nodes in self._at.values() for node in nodes]
+        known = [node for node in nodes if self.rename._is_the_name(parts, [node])]  # skipcq: PYL-W0212
+        if not known and parts[-2:-1] == ["Companion"]:  # which no tree read, so that what it has seems to be of the class around it
+            known = [node for node in nodes if self.family.is_in_a_companion(node) and self.rename._is_the_name([*parts[:-2], parts[-1]], [node])]  # skipcq: PYL-W0212
+        return [(node, EXACT) for node in known] or None
+
+    # -- the functions of a class
+
+    def _class_at(self, file, opened):
+        """The class of the project whose brace is at [opened] in [file], as a node; None for a companion without a name that no tree read."""
+        (place, *_), _ = file.kotlin_classes[opened]
+        name, line = _name_at(file, opened) or "Companion", file.number(place)
+        near = [each for each in file.model["syms"] if each["n"] == name and each["k"] in self.graph.CLASS_KINDS and each["s"] <= line <= (each["e"] or each["s"])]
+        return self.graph.Node(file.path, near[-1], file.lang) if near else None
+
+    def _above(self, file, opened, node):
+        """[(class, how sure)] that the class [node] stands on, whose brace is at [opened]; None where one of them is not known."""
+        if node is not None:
+            return None if self.family.unseen_above(node) else self.family.above(node)[0]
+        found = []
+        for words in self.family.companion_of(file, opened):
+            for each, sure in self.family.meant(".".join(words), file.path):
+                found += [(each, sure), *((up, min(sure, level)) for up, level in self.family.above(each)[0])]
+        return found
+
+    def _members(self, node, key, above):
+        """[(definition, how sure)] of the functions that the class [node], [key] being (its path, where its brace opens), has of the name, with those
+        [above] it; None where it is said to have what is renamed and that is not among them."""
+        found = [(each, EXACT) for each in self._straight_in(*key)]
+        for up, sure in above:
+            if up.lang == "kotlin":
+                found += [(each, sure) for each in self._straight_in(up.path, self._file(up).kotlin_class_of(up))]
+            else:
+                found += [(each, sure) for each in self._at.get((up.path, up.label), ()) if _holds(up, each.line)]
+        missed = node is not None and self.family.has_it(node) not in (None, OTHER) and not any(self._ours(each) for each, _ in found)
+        return None if missed and not self.family.is_in_a_companion(self.rename.target) else found
+
+    def _straight_in(self, path, opened):
+        """The functions that stand straight in the class of [path] whose brace is at [opened], none for one without a body."""
+        return self._at.get((path, opened), ()) if opened != -1 else ()
+
+    def _seen(self, file, at, members, outside=False):
+        """Those of the [members] that can be seen from the place [at] of [file], [outside] of the class or not; None for None."""
+        return None if members is None else [(node, sure) for node, sure in members if self._is_seen(file, at, node, outside)]
+
+    def _is_seen(self, file, at, node, outside):
+        """Whether the definition [node] of a class can be seen from the place [at] of [file], on an object of it from [outside] or not."""
+        head = self.family._head(node.path, node.line)  # skipcq: PYL-W0212
+        hidden = re.search(r"\b(private|protected)\b", head)
+        if hidden is None:
+            return True
+        if node.lang != "kotlin":
+            return hidden.group(1) == "protected"
+        within = file.path == node.path and self._holds_it(file, at, self._home(node)[1])
+        return within or hidden.group(1) == "protected" and (not outside or self._is_below(file, at, node))
+
+    @staticmethod
+    def _holds_it(file, at, opened):
+        """Whether the place [at] is in the class of [file] whose brace is at [opened], for a companion in the one around that."""
+        opened = file.kotlin_classes[opened][1] if file.is_companion(opened) else opened
+        first = file.kotlin_classes[opened][0][0] if opened in file.kotlin_classes else opened  # a class can see what is its own in its head too
+        return first < at < file.closed_at(opened)
+
+    def _is_below(self, file, at, node):
+        """Whether the place [at] of [file] is in a class that stands on the one which declares [node]."""
+        around = [self._class_at(file, where) for kind, where, _ in file.kotlin_scopes(at) if kind == "class" and where >= 0]
+        return any((up.path, up.label) == (node.path, node.scope) for each in around if each is not None for up, _ in self.family.above(each)[0])
+
+    def _extensions(self, file, at, names):
+        """The extensions of the name that are written for one of the classes called [names], or for any, as the place [at] of [file] can mean them."""
+        found = []
+        for node in self._extending:
+            place = self._place(node)
+            words = _runs_its_code_on(self._file(node).masked[self._file(node).starts[node.line - 1] : place] + self.rename.name + "(")
+            if words is not None and words[-1] not in names and words[-1] != "Any" and not self._is_open(words[-1]):
+                continue
+            around = self._file(node).brackets.around(place)
+            here = node.path == file.path and (around < 0 or self._holds_it(file, at, around))
+            if here or not node.scope and not self.family.is_private(node):
+                found.append((node, EXACT if here and words is not None and words[-1] in names else UNSURE))
+        return found
+
+    # -- whether one takes what it is given
+
+    def _takes(self, file, at, given, node, typed):
+        """How sure it is that the function [node] takes the values [given] to the call at [at] of [file], where it is [typed] with their types."""
+        asked = self._asked_of(node)
+        if asked is None:
+            return UNSURE
+        places = self._places(given, asked, node.lang)
+        if places is None or any(where not in places and not left_out and not many for where, (_, _, left_out, many) in enumerate(asked)):
+            return OTHER
+        return min((self._is_of(file, at, value, asked[where][1]) if typed else UNSURE for where, (_, value) in zip(places, given)), default=EXACT)
+
+    @staticmethod
+    def _places(given, asked, lang):
+        """Which of what is [asked], see _asked_by, each of the values [given] is for; None where one is for none, or two are for the same."""
+        names, places, index = [name for name, *_ in asked], [], 0
+        for name, _ in given:
+            if name in ("", "{"):
+                where = index if not name else len(asked) - 1
+            else:
+                where = names.index(name) if name in names and lang == "kotlin" else -1
+            if not 0 <= where < len(asked) or where in places and not asked[where][3]:
+                return None
+            places.append(where)
+            index += not name and not asked[where][3]
+        return places
+
+    def _is_of(self, file, at, value, kind):
+        """How sure it is that the code [value] at the place [at] of [file] is one of the type written as [kind]."""
+        given = self._type_of(file, at, value)
+        kind = re.sub(r"^kotlin\.(?:\w+\.)?(?=[A-Z])", "", kind.strip())
+        base = re.match(r"(?:\w+\.)*(\w+)", kind)
+        if given is None or not kind or self._is_open(kind):
+            return UNSURE
+        if "->" in kind or given == "->":
+            return EXACT if "->" in kind and given == "->" else UNSURE if base is None or base.group(1) not in _KOTLIN_KNOWN and given == "->" or given not in _KOTLIN_ABOVE.keys() | {"->", "whole"} else OTHER
+        if given == "null":
+            return EXACT if kind.endswith("?") else OTHER
+        return self._is_one(given, base.group(1), "<" in kind) if base is not None else UNSURE
+
+    def _is_one(self, given, asked, bound):
+        """How sure it is that a value of the type [given] is one of the type [asked], which is written with others where it is [bound]."""
+        if asked == "Any":
+            return EXACT
+        if given == "whole":
+            fits = asked in _KOTLIN_WHOLE or asked in _KOTLIN_ABOVE["Int"]
+        elif given == asked:
+            return UNSURE if bound else EXACT
+        else:
+            fits = asked in _KOTLIN_ABOVE.get(given, ())
+        if fits:
+            return UNSURE if bound else EXACT
+        plain = [each == "whole" or each in _KOTLIN_KNOWN or self._is_a_class(each) for each in (given, asked)]
+        if not all(plain) or not {given, asked} & (_KOTLIN_ABOVE.keys() | {"whole"}):
+            return UNSURE
+        return OTHER
+
+    def _is_a_class(self, name):
+        """Whether a type called [name] is surely a class of the project."""
+        kinds = self.rename._defined(name)  # skipcq: PYL-W0212
+        return bool(kinds) and "typealias" not in kinds
+
+    def _type_of(self, file, at, value):
+        """The type of the code [value] at the place [at] of [file], "whole" and "null" and "->" for what may be of several; None where it does not say."""
+        said = next((kind for written, kind in _KOTLIN_WRITTEN if written.fullmatch(value)), None)
+        if said is not None:
+            return said
+        made = re.fullmatch(r"([A-Z]\w*)\s*\((?:[^()]|\([^()]*\))*\)", value)
+        if made:
+            return made.group(1) if self._is_a_class(made.group(1)) else None
+        return self._declared_as(file, at, value) if re.fullmatch(r"\w+", value) else None
+
+    @staticmethod
+    def _declared_as(file, at, name):
+        """The type that the function around the place [at] of [file] writes for its parameter or its value [name]; None where it writes none, or several."""
+        first, opened = None, file.brackets.around(at)
+        while True:
+            declared = file.kotlin_declaration(opened, at)
+            if declared is not None and declared[1] not in _KOTLIN_TYPES:
+                first = declared[0]
+            if opened < 0 or opened in file.kotlin_classes:
+                break
+            opened = file.brackets.around(opened)
+        if first is None:
+            return None
+        text, end = file.masked[first:at], rf"(?<![\w$.]){name}"
+        written = {re.sub(r"\s", "", each) for each in re.findall(rf"{end}\s*:\s*(?!:)([\w.]+(?:<[^<>()]*>)?)\??\s*(?=[,)=\n])", text)}
+        others = re.search(rf"\bva[lr]\s+{name}\b(?!\s*:)|{end}\s*->|{end}\s*,[^()\n]*->|\bva[lr]\s*\([^()]*\b{name}\b|\bfor\s*\(\s*{name}\b", text)
+        said = written.pop() if len(written) == 1 and not others else ""
+        return said.split(".")[-1] if said and "<" not in said else None
+
+
+def _name_at(file, opened):
+    """The name of the class of Kotlin whose brace is at [opened] in [file], "" for a companion without one."""
+    (place, *_), _ = file.kotlin_classes[opened]
+    named = re.compile(r"\w+[ \t]+`?([\w$]+)").match(file.masked, place)
+    return named.group(1) if named else ""
+
+
 # ----------------------------------------------------------------------------- what each place of the name is
 
 
@@ -2682,6 +3385,7 @@ class _Rename:
         self.infix = re.search(r"\binfix\b", self._line_of(target).partition(target.name)[0]) is not None
         self.tests_only = self.kin == "jvm" and all(graph._is_test(node.path, root) for node in self.family.nodes)  # skipcq: PYL-W0212
         self.homes = [target]
+        self._kotlin_calls = None  # see _as_kotlin_does
         self.keyed = {}  # (path, line, column) of what is an object's key and a value at once, or keeps its old name -> what is written, see _changes
         self.handed = None  # (path, line, class) of a call through super that only a class outside the project can take
         self._modules = None
@@ -3806,7 +4510,20 @@ class _Rename:
 
     def _of_a_nearer_one(self, file, site, caller):
         """The verdict on a use of Kotlin by the name alone that something around it gives, before the classes are asked; None for any other."""
-        return self._of_a_nearer_value(file, site) or self._in_a_block(file, site, caller) or self._of_a_class_around(file, site, caller)
+        said = self._of_a_nearer_value(file, site) or self._as_kotlin_does(file, site)
+        return said or self._in_a_block(file, site, caller) or self._of_a_class_around(file, site, caller)
+
+    def _as_kotlin_does(self, file, site):
+        """The verdict on a call of Kotlin by the name alone, through ``this`` or through the name of a class that the functions around it or of that
+        give, see _KotlinCalls; None where they do not, and where a value of the name may be what is called."""
+        ours = self.rivals and not (self.target.is_class or self.local or self.extension)
+        if file.lang != "kotlin" or site["kind"] != "call" or not ours:
+            return None
+        if site["receiver"] is None and any(first <= site["line"] <= last for first, last, _ in self._called_values(file)):
+            return None
+        if self._kotlin_calls is None:
+            self._kotlin_calls = _KotlinCalls(self)
+        return self._kotlin_calls.verdict(file, site)
 
     def _of_a_nearer_value(self, file, site):
         """UNSURE for a call of Kotlin by the name alone where a value of the name around it may be a function, which is called then: the parameter
@@ -3859,7 +4576,7 @@ class _Rename:
 
     def _of_a_value_around(self, file, site):
         """The same of a call in a file read by tree where the first thing around it that has the name has a value of it; None for any other."""
-        claims, _, called = self.graph._on_chain_time(lambda: self._nearest_claims(file, site))  # skipcq: PYL-W0212
+        claims, _, called = self._nearest_in_time(file, site) or (None, (), None)
         if not claims or any(held[2] not in ("property", "variable") for _, _, held in claims):
             return None
         return (OTHER, "") if called else (UNSURE, f"a value called {self.name} is nearer, which may be one that is called")
@@ -4964,7 +5681,10 @@ class _Rename:
 
     def _claimed(self, file, site):
         """The verdict on a name used alone in a file read by tree, by what the scopes around it have of the name."""
-        claims, further, called = self.graph._on_chain_time(lambda: self._nearest_claims(file, site))  # skipcq: PYL-W0212
+        nearest = self._nearest_in_time(file, site)
+        if nearest is None:  # the line patterns decide
+            return None
+        claims, further, called = nearest
         if claims is None:
             return (UNSURE, "a receiver whose type is not known is around it") if self.rivals else None
         ours = self._are_ours(claims)
@@ -4976,6 +5696,10 @@ class _Rename:
         if not self._takes_what_is_given(file, site, claims) and self._is_further_on(file, site, ours):
             return UNSURE, "the nearest one of the name does not take as much as it is given there"
         return (EXACT, "") if ours else (OTHER, "")
+
+    def _nearest_in_time(self, file, site):
+        """What _nearest_claims says; None once the time for such looking up is spent."""
+        return self.graph._on_chain_time(lambda: self._nearest_claims(file, site))  # skipcq: PYL-W0212
 
     def _nearest_claims(self, file, site):
         """(the definitions of the first thing around the use [site] that has the name, as the graph's _claims gives them, without those values
@@ -5013,7 +5737,7 @@ class _Rename:
         if any(not node.scope for node in self.rivals) if ours else not self.target.scope:
             return True
         found = self.graph._on_chain_time(lambda: list(self.graph._claims(file.path, file.reading, site["use"][1], self.name)))  # skipcq: PYL-W0212
-        if any(claims is None or self._are_ours(claims) != ours for claims in found[1:]):
+        if found is None or any(claims is None or self._are_ours(claims) != ours for claims in found[1:]):
             return True
         return ours and any(self._is_in_a_companion(node, file, self._around(file, site)) for node in self.rivals)
 
@@ -5037,6 +5761,14 @@ class _Rename:
                 around = [each for each in called if each["s"] <= caller.line <= (each["e"] or each["s"])]
                 yield self.graph.Node(file.path, (around or called)[0], file.lang)
 
+    def _has_it_in_a_companion(self, file, name):
+        """Whether what is renamed is of a companion object with a name, and the type [name] is the class around that."""
+        around, dot, _ = self.target.scope.rpartition(".")
+        if not dot or around.rpartition(".")[2] != name or not self.family.is_in_a_companion(self.target):
+            return False
+        meant = self.family.meant(name, file.path)
+        return bool(meant) and all(sure == EXACT and (each.path, each.label) == (self.target.path, around) for each, sure in meant)
+
     def _on_a_type(self, file, site):
         """OTHER for a call on a type named before the dot, one of the project or one the file imports, that is none of
         those that have the renamed method: ``URLDecoder.decode(...)``."""
@@ -5044,6 +5776,8 @@ class _Rename:
         if found is None:
             return None
         name = found.group(1)
+        if self._has_it_in_a_companion(file, name):
+            return EXACT, ""
         near = {node.name for node in self.family.types.values()} | self.graph._owners(self.target)  # skipcq: PYL-W0212
         if self.family.static and name in near and not any(node.scope.split(".")[-1] == name for node in self.rivals):
             return EXACT, ""

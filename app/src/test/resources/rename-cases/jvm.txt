@@ -1798,8 +1798,17 @@ fun two(): String {
     fun call(n: Int) = n.toString()
     return call(1)
 }
-???? asks about
-app/F.kt:9
+++++ app/F.kt
+package app
+
+fun zzNew(op: String) = op
+
+fun one() = zzNew("a")
+
+fun two(): String {
+    fun call(n: Int) = n.toString()
+    return call(1)
+}
 
 #### Kotlin: a method is called on this where a function in the function has its name
 $ {"file": "app/T.kt", "symbol": "T.call", "line": 4}
@@ -2299,8 +2308,18 @@ package near
 import far.Low.Companion.run
 
 fun go() = run()
-???? asks about
-near/Use.kt:5
+++++ far/Top.kt
+package far
+
+open class Top {
+    fun zzNew() = 1
+}
+
+class Low {
+    companion object {
+        fun run() = 2
+    }
+}
 
 #### Java: the class of the method has another one of the name from above, and imports of it bring in both
 $ {"file": "far/Low.java", "symbol": "Low.run", "line": 4}
@@ -4394,8 +4413,18 @@ class Tracker {
 
     fun other() = release("b")
 }
-???? asks about
-app/Tracker.kt:7
+++++ app/Tracker.kt
+package app
+
+class Tracker {
+    private fun zzNew(tag: String) = tag
+
+    inner class Lease {
+        fun release() = zzNew("a")
+    }
+
+    fun other() = zzNew("b")
+}
 
 #### Kotlin: a function that Kotlin has for its own types as well
 $ {"file": "app/Json.kt", "symbol": "orEmpty", "line": 3}
@@ -5493,3 +5522,523 @@ package p;
     }
 }
 
+#### Kotlin: where there is no object of the class yet, a function at the top is meant and not that of the class
+$ {"symbol": "save", "file": "p/App.kt", "line": 3}
+---- p/App.kt
+package p
+
+fun save(x: Int) = x
+
+interface Go
+
+class Im(val n: Int) : Go
+
+open class Draft(val n: Int) {
+    fun save(x: Int) = -x
+}
+
+class App(a: Int = save(1)) : Draft(save(2)) {
+    fun own() = save(3)
+
+    constructor(b: String) : this(4) {
+        save(5)
+    }
+
+    companion object {
+        fun f() = save(6)
+    }
+
+    class Nest {
+        fun f() = save(7)
+    }
+}
+
+class Given : Go by Im(save(8)) {
+    fun save(x: Int) = -x
+}
+
+enum class Mode(val n: Int) {
+    A(save(9)), B(save(10)) {
+        override fun f() = save(11)
+    };
+
+    fun save(x: Int) = -x
+
+    open fun f() = save(12)
+}
+++++ p/App.kt
+package p
+
+fun zzNew(x: Int) = x
+
+interface Go
+
+class Im(val n: Int) : Go
+
+open class Draft(val n: Int) {
+    fun save(x: Int) = -x
+}
+
+class App(a: Int = zzNew(1)) : Draft(zzNew(2)) {
+    fun own() = save(3)
+
+    constructor(b: String) : this(4) {
+        save(5)
+    }
+
+    companion object {
+        fun f() = zzNew(6)
+    }
+
+    class Nest {
+        fun f() = zzNew(7)
+    }
+}
+
+class Given : Go by Im(zzNew(8)) {
+    fun save(x: Int) = -x
+}
+
+enum class Mode(val n: Int) {
+    A(zzNew(9)), B(zzNew(10)) {
+        override fun f() = save(11)
+    };
+
+    fun save(x: Int) = -x
+
+    open fun f() = save(12)
+}
+
+#### Kotlin: a function at the top is meant where the one that is nearer cannot be seen or takes something else
+$ {"symbol": "save", "file": "p/App.kt", "line": 3}
+---- p/App.kt
+package p
+
+fun save(x: Int) = x
+
+interface Go
+
+open class Hidden {
+    protected fun save(x: Int) = -x
+}
+
+class App {
+    val g: Go = object : Go {
+        private fun save(x: Int) = -x
+
+        fun f() = save(1)
+    }
+
+    fun f() = save(2)
+
+    fun hidden(d: Hidden) = with(d) { save(3) }
+}
+
+class Text {
+    fun save(x: String) = x
+
+    fun f() = save(4)
+
+    fun text() = save("a")
+
+    fun of(x: Int, y: String) = save(x).toString() + save(y)
+}
+
+class Named {
+    fun save(y: Int) = -y
+
+    fun f() = save(x = 5) + save(y = 6)
+}
+
+class Two : Hidden() {
+    fun save(x: Int, y: Int) = x + y
+
+    fun f() = save(7) + save(8, 9)
+}
+++++ p/App.kt
+package p
+
+fun zzNew(x: Int) = x
+
+interface Go
+
+open class Hidden {
+    protected fun save(x: Int) = -x
+}
+
+class App {
+    val g: Go = object : Go {
+        private fun save(x: Int) = -x
+
+        fun f() = save(1)
+    }
+
+    fun f() = zzNew(2)
+
+    fun hidden(d: Hidden) = with(d) { zzNew(3) }
+}
+
+class Text {
+    fun save(x: String) = x
+
+    fun f() = zzNew(4)
+
+    fun text() = save("a")
+
+    fun of(x: Int, y: String) = zzNew(x).toString() + save(y)
+}
+
+class Named {
+    fun save(y: Int) = -y
+
+    fun f() = zzNew(x = 5) + save(y = 6)
+}
+
+class Two : Hidden() {
+    fun save(x: Int, y: Int) = x + y
+
+    fun f() = save(7) + save(8, 9)
+}
+
+#### Kotlin: what a block runs on, or a class inside stands on, has one that takes something else or cannot be seen
+$ {"symbol": "App.save", "file": "p/App.kt", "line": 4}
+---- p/App.kt
+package p
+
+class App {
+    fun save(x: Int) = x
+
+    fun text(d: Text) = with(d) { save(1) }
+
+    fun none(d: None) = d.run { save(2) }
+
+    fun two(d: Two) = with(d) { save(3) + save(4, 5) }
+
+    fun hidden(d: Hidden) = with(d) { save(6) }
+
+    fun same(d: Same) = with(d) { save(7) + this@App.save(8) }
+
+    inner class In : Text() {
+        fun f() = save(9)
+
+        fun g() = save("a")
+    }
+
+    inner class Out {
+        fun String.save(x: Int) = -x
+
+        fun f() = save(10)
+
+        fun String.g() = save(11)
+    }
+}
+
+open class Text {
+    fun save(x: String) = x
+}
+
+class None {
+    fun save() = -1
+}
+
+class Two {
+    fun save(x: Int, y: Int) = x + y
+}
+
+open class Hidden {
+    protected fun save(x: Int) = -x
+}
+
+class Same {
+    fun save(x: Int) = -x
+}
+++++ p/App.kt
+package p
+
+class App {
+    fun zzNew(x: Int) = x
+
+    fun text(d: Text) = with(d) { zzNew(1) }
+
+    fun none(d: None) = d.run { zzNew(2) }
+
+    fun two(d: Two) = with(d) { zzNew(3) + save(4, 5) }
+
+    fun hidden(d: Hidden) = with(d) { zzNew(6) }
+
+    fun same(d: Same) = with(d) { save(7) + this@App.zzNew(8) }
+
+    inner class In : Text() {
+        fun f() = zzNew(9)
+
+        fun g() = save("a")
+    }
+
+    inner class Out {
+        fun String.save(x: Int) = -x
+
+        fun f() = zzNew(10)
+
+        fun String.g() = save(11)
+    }
+}
+
+open class Text {
+    fun save(x: String) = x
+}
+
+class None {
+    fun save() = -1
+}
+
+class Two {
+    fun save(x: Int, y: Int) = x + y
+}
+
+open class Hidden {
+    protected fun save(x: Int) = -x
+}
+
+class Same {
+    fun save(x: Int) = -x
+}
+
+#### Kotlin: a block on the class of the renamed one, given more than that takes
+$ {"symbol": "Draft.save", "file": "p/App.kt", "line": 10}
+---- p/App.kt
+package p
+
+class App {
+    fun save(x: Int, y: Int) = x + y
+
+    fun f(d: Draft) = with(d) { save(1, 2) + save(3) }
+}
+
+class Draft {
+    fun save(x: Int) = -x
+}
+++++ p/App.kt
+package p
+
+class App {
+    fun save(x: Int, y: Int) = x + y
+
+    fun f(d: Draft) = with(d) { save(1, 2) + zzNew(3) }
+}
+
+class Draft {
+    fun zzNew(x: Int) = -x
+}
+
+#### Kotlin: extensions of the class and a class inside, where another at the top takes something else
+$ {"symbol": "Draft.save", "file": "p/App.kt", "line": 4}
+---- p/App.kt
+package p
+
+open class Draft {
+    fun save(x: Int) = x
+}
+
+class App : Draft() {
+    inner class In {
+        fun go() = save(1)
+    }
+
+    fun local(): Int {
+        fun save(x: Int) = -x
+        return save(2) + with(this) { save(3) } + this.save(4)
+    }
+}
+
+fun save() = 2
+
+fun App.f() = save(5) + this.save(6) + save()
+
+fun Draft.g() = listOf(1).map { this.save(it) }
+++++ p/App.kt
+package p
+
+open class Draft {
+    fun zzNew(x: Int) = x
+}
+
+class App : Draft() {
+    inner class In {
+        fun go() = zzNew(1)
+    }
+
+    fun local(): Int {
+        fun save(x: Int) = -x
+        return save(2) + with(this) { save(3) } + this.zzNew(4)
+    }
+}
+
+fun save() = 2
+
+fun App.f() = zzNew(5) + this.zzNew(6) + save()
+
+fun Draft.g() = listOf(1).map { this.zzNew(it) }
+
+#### Kotlin: a method of a companion beside one of the class that takes another number of values
+$ {"symbol": "save", "file": "p/App.kt", "line": 9}
+---- p/App.kt
+package p
+
+class App : Draft() {
+    fun save(x: Int, y: Int) = x + y
+
+    fun f() = save(1) + save(2, 3)
+
+    companion object {
+        fun save(x: Int) = x
+    }
+}
+
+open class Draft {
+    fun save(x: Int, y: Int, z: Int) = -x
+
+    fun f(a: App) = a.save(1, 2) + App.save(3) + save(4, 5, 6)
+}
+++++ p/App.kt
+package p
+
+class App : Draft() {
+    fun save(x: Int, y: Int) = x + y
+
+    fun f() = zzNew(1) + save(2, 3)
+
+    companion object {
+        fun zzNew(x: Int) = x
+    }
+}
+
+open class Draft {
+    fun save(x: Int, y: Int, z: Int) = -x
+
+    fun f(a: App) = a.save(1, 2) + App.zzNew(3) + save(4, 5, 6)
+}
+
+#### Kotlin: a method of a companion is none of what its class stands on
+$ {"symbol": "Draft.save", "file": "p/App.kt", "line": 10}
+---- p/App.kt
+package p
+
+class App : Draft() {
+    companion object {
+        fun save(x: Int) = x
+    }
+}
+
+open class Draft {
+    fun save(x: Int) = -x
+}
+
+fun f(d: Draft) = App.save(1) + d.save(2)
+++++ p/App.kt
+package p
+
+class App : Draft() {
+    companion object {
+        fun save(x: Int) = x
+    }
+}
+
+open class Draft {
+    fun zzNew(x: Int) = -x
+}
+
+fun f(d: Draft) = App.save(1) + d.zzNew(2)
+
+#### Kotlin: a companion with a name through its class and through itself, and in what stands on the class
+$ {"symbol": "save", "file": "p/App.kt", "line": 5}
+---- p/App.kt
+package p
+
+open class App {
+    companion object Fac {
+        fun save(x: Int) = x
+    }
+}
+
+class Low : App() {
+    fun f() = save(1)
+
+    class Nest {
+        fun g() = save(2)
+    }
+}
+
+class Other {
+    fun save(x: Int) = -x
+
+    fun f() = save(3) + App.save(4)
+}
+
+fun g() = App.save(5) + App.Fac.save(6)
+++++ p/App.kt
+package p
+
+open class App {
+    companion object Fac {
+        fun zzNew(x: Int) = x
+    }
+}
+
+class Low : App() {
+    fun f() = zzNew(1)
+
+    class Nest {
+        fun g() = zzNew(2)
+    }
+}
+
+class Other {
+    fun save(x: Int) = -x
+
+    fun f() = save(3) + App.zzNew(4)
+}
+
+fun g() = App.zzNew(5) + App.Fac.zzNew(6)
+
+#### Kotlin: what the line before a method declares says nothing of that
+$ {"symbol": "Base.save", "file": "p/App.kt", "line": 10}
+---- p/App.kt
+package p
+
+abstract class Base {
+    private val n = 1
+    abstract fun load(x: Int): Int
+    var m = 1
+        private set
+    private fun one() = n
+    private lateinit var late: String
+    abstract fun save(x: Int): Int
+}
+
+class App : Base() {
+    override fun load(x: Int) = x
+
+    override fun save(x: Int) = x
+
+    fun f() = save(1)
+}
+++++ p/App.kt
+package p
+
+abstract class Base {
+    private val n = 1
+    abstract fun load(x: Int): Int
+    var m = 1
+        private set
+    private fun one() = n
+    private lateinit var late: String
+    abstract fun zzNew(x: Int): Int
+}
+
+class App : Base() {
+    override fun load(x: Int) = x
+
+    override fun zzNew(x: Int) = x
+
+    fun f() = zzNew(1)
+}
