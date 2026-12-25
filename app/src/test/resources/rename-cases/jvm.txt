@@ -6351,3 +6351,85 @@ class Top {
         return -x;
     }
 }
+
+#### Kotlin: a call on what another gives, in the line before
+$ {"symbol": "Api.post", "file": "p/Api.kt"}
+---- p/Api.kt
+package p
+
+import okhttp3.Request
+
+class Api {
+    private fun post(path: String): String {
+        val request =
+            builder(path)
+                .post(path.toRequestBody())
+                .build()
+        return request.toString()
+    }
+
+    fun go() = post("c")
+
+    private fun builder(path: String): Request.Builder = Request.Builder().url(path)
+}
+???? asks about
+p/Api.kt:9
+
+#### Kotlin: what a companion has of an interface is called on a value of that
+$ {"symbol": "Messages.Default.show", "file": "p/Messages.kt"}
+---- p/Messages.kt
+package p
+
+interface Messages {
+    fun show(error: String): String
+
+    companion object Default : Messages {
+        override fun show(error: String) = "It: $error"
+    }
+}
+
+class Others : Messages {
+    override fun show(error: String) = error
+}
+
+class Catalog(val show: Result<String>) {
+    fun first(messages: Messages): String = messages.show("a")
+
+    fun second(): String = Messages.show("b")
+
+    fun third(): String = Others().show("c") + show.getOrThrow()
+}
+
+class Door {
+    fun show(name: String) = name
+
+    fun open() = show("d")
+}
+++++ p/Messages.kt
+package p
+
+interface Messages {
+    fun zzNew(error: String): String
+
+    companion object Default : Messages {
+        override fun zzNew(error: String) = "It: $error"
+    }
+}
+
+class Others : Messages {
+    override fun zzNew(error: String) = error
+}
+
+class Catalog(val show: Result<String>) {
+    fun first(messages: Messages): String = messages.zzNew("a")
+
+    fun second(): String = Messages.zzNew("b")
+
+    fun third(): String = Others().zzNew("c") + show.getOrThrow()
+}
+
+class Door {
+    fun show(name: String) = name
+
+    fun open() = show("d")
+}

@@ -2978,7 +2978,7 @@ class _KotlinCalls:
         or on one made there: that has none of what the companion has."""
         target = self.rename.target
         on = re.search(r"(?:(?<![\w$)\]>.?!:])(\w+)|(?<![\w$.])([A-Z]\w*)\s*\((?:[^()]|\([^()]*\))*\))\s*[?!]{0,2}\.\s*$", file.masked[max(0, at - 200) : at])
-        if on is None or not self.family.is_in_a_companion(target):
+        if on is None or not all(map(self.family.is_in_a_companion, self.family.nodes)):  # one that is of an interface too can be called on that
             return False
         owner = self._file(target)
         around = owner.kotlin_classes[self._home(target)[1]][1]
@@ -4528,7 +4528,7 @@ class _Rename:
         if file.reading is not None:
             hit = graph._tree_hit(file.path, file.model, file.reading, file.source, number, self.name, column)  # skipcq: PYL-W0212
             if hit is not None:
-                return dict(hit[0], at=column), self._caller(file, number, hit[1])
+                return dict(hit[0], at=column, receiver=self._read_receiver(hit[0])), self._caller(file, number, hit[1])
             called = graph._CALL_AFTER.match(file.line(number), column + len(self.name))  # skipcq: PYL-W0212
             if not file.reading["err"] or not called and not file.misread(number, column):
                 return None, (OTHER, "")  # a parameter, a local or an argument of that name
@@ -4546,6 +4546,11 @@ class _Rename:
             site["receiver"] = "<expr>"  # as the graph calls what is no name: ``"".name()``, ``make()::name``
         site["at"], site["offset"] = column, offset
         return site, self._caller(file, number, graph._enclosing(file.model, number))  # skipcq: PYL-W0212
+
+    @staticmethod
+    def _read_receiver(site):
+        """What the use [site], which a tree read, is on: also where that ends in a line before it, as ``make()`` does before a line ``.name()``."""
+        return site["receiver"] or ("<expr>" if site["use"][3] else None)
 
     def _python_site(self, file, number, column):
         """The site of a name in a Python file, by what its parser says stands before it."""
