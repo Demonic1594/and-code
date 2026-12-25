@@ -3050,7 +3050,8 @@ class _KotlinCalls:
 
     def _scopes(self, file, site, at, label):
         """What _File.kotlin_scopes gives, as far as the [label] says that it is meant, see _around: for a block, the classes that it runs on, see
-        _run_on, and none for one that runs on nothing; ("", 0, "") where nothing is meant."""
+        _run_on, none for one that runs on nothing, and what an extension of a type of Kotlin's own gives for one on that; ("", 0, "") where nothing is
+        meant."""
         found = False
         for kind, where, what in file.kotlin_scopes(at):
             if label not in (None, "@") and (kind != "class" or where < 0 or _name_at(file, where) != label[1:]):
@@ -3058,7 +3059,7 @@ class _KotlinCalls:
             what = self._run_on(file, site, what) if kind == "block" else what
             if kind == "block" and what == ():
                 continue
-            yield kind, where, what
+            yield "extension" if kind == "block" and isinstance(what, tuple) else kind, where, what
             found = found or what != "before"
             if found and label is not None:
                 return
@@ -3134,12 +3135,14 @@ class _KotlinCalls:
         return None if members is None else ([(each, min(sure, there)) for each, there in members], {node.name, *(up.name for up, _ in above)})
 
     def _run_on(self, file, site, block):
-        """[(class, how sure)] of what the [block] of Kotlin runs on, see _File.blocks_around: () for one that runs on nothing, None where that is not
-        told or is no class of the project."""
+        """[(class, how sure)] of what the [block] of Kotlin runs on, see _File.blocks_around: () for one that runs on nothing, (its name,) for a plain type
+        of Kotlin's own that has nothing of the name, None where that is not told or is no class of the project."""
         rename = self.rename
         on = rename._runs_on(file, *block)  # skipcq: PYL-W0212
         if on is None:
             return ()
+        if on in _KOTLIN_ABOVE and rename.name not in _KOTLINS_OWN and not self._is_a_class(on):
+            return (on,)
         if block[0] in _BLOCKS_OF_A_VALUE:
             caller = rename._around(file, site)  # skipcq: PYL-W0212
             ways = rename._classes_of(file, _handed_to(*block), site, caller)  # skipcq: PYL-W0212
@@ -3174,8 +3177,8 @@ class _KotlinCalls:
         """The same of an import of the whole name [parts]; None where it brings in something that is not known."""
         nodes = [node for nodes in self._at.values() for node in nodes]
         known = [node for node in nodes if self.rename._is_the_name(parts, [node])]  # skipcq: PYL-W0212
-        if not known and parts[-2:-1] == ["Companion"]:  # which no tree read, so that what it has seems to be of the class around it
-            known = [node for node in nodes if self.family.is_in_a_companion(node) and self.rename._is_the_name([*parts[:-2], parts[-1]], [node])]  # skipcq: PYL-W0212
+        if not known and parts[-2:-1] == ["Companion"]:
+            known = self.rename._of_the_companion(parts)  # skipcq: PYL-W0212
         return [(node, EXACT) for node in known] or None
 
     # -- the functions of a class
@@ -3324,6 +3327,12 @@ class _KotlinCalls:
         made = re.fullmatch(r"([A-Z]\w*)\s*\((?:[^()]|\([^()]*\))*\)", value)
         if made:
             return made.group(1) if self._is_a_class(made.group(1)) else None
+        if re.fullmatch(r"\w+(?:\.\w+)*\.(?:length|lastIndex)", value):
+            return "Int"
+        summed = re.fullmatch(r"(\w+)\s*[-+*/%]\s*\d+", value)
+        if summed:
+            of = self._declared_as(file, at, summed.group(1))
+            return of if of in ("Int", "Long", "Float", "Double") or of == "String" and "+" in value else None
         return self._declared_as(file, at, value) if re.fullmatch(r"\w+", value) else None
 
     @staticmethod
@@ -4003,9 +4012,16 @@ class _Rename:
         """The same of the class that all but the last of [parts] name, [own] where they are the whole name of what is renamed."""
         classes = self.family.bases.called(".".join(parts[:-1]))
         said = {self.family.has_it(each) for each in classes} - {None}
+        if not classes and parts[-2] == "Companion":
+            said = {self.family.rows.get((node.path, node.line), OTHER) for node in self._of_the_companion(parts)}
         if not said:
             return EXACT if own else UNSURE if not classes and self._is_of_a_companion(parts) else OTHER
         return EXACT if not said & {OTHER, UNSURE} else UNSURE if said - {OTHER} else OTHER
+
+    def _of_the_companion(self, parts):
+        """The definitions of the name that the companion has which [parts] name, where no tree read it, so that they seem to be of the class around it."""
+        nodes = [*self.family.nodes, *self.rivals]
+        return [node for node in nodes if self.family.is_in_a_companion(node) and self._is_the_name([*parts[:-2], parts[-1]], [node])]
 
     def _is_of_a_companion(self, parts):
         """Whether the whole name [parts] may be of a companion, which is no class of its own here: its methods may come from a base."""
