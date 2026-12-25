@@ -262,15 +262,17 @@ class FilesRenameScriptTest : FilesScriptProject() {
     }
 
     @Test
-    fun `an overload or an import that brings in two is asked about`() {
+    fun `an import that brings in two overloads is asked about, and a call of which nothing tells the type of what it is given`() {
         write("p/A.kt", "package p", "", "fun show(x: Int) = 1")
         write("p/B.kt", "package p", "", "fun show(x: String) = 2")
-        write("p/C.kt", "package q", "", "import p.show", "", "fun go() = show(\"a\")")
+        val calls = arrayOf("fun one() = show(\"a\")", "", "fun two() = show(3)", "", "fun three() = show(given())")
+        write("p/C.kt", "package q", "", "import p.show", "", *calls)
 
         val reply = rename("show", "display", FILE to "p/A.kt")
 
-        assertEquals(listOf("p/C.kt:3", "p/C.kt:5"), open(reply))
-        assertTrue(reply, reply.contains("1 occurrence(s) in 1 file(s)"))
+        assertEquals(listOf("p/C.kt:3", "p/C.kt:9"), open(reply))
+        assertTrue(reply, reply.contains("2 occurrence(s) in 2 file(s)"))
+        assertTrue(reply, "+fun two() = display(3)" in reply && "fun one() = display" !in reply)
     }
 
     @Test

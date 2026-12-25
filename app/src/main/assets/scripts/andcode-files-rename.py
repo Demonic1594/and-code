@@ -2511,9 +2511,20 @@ class _Family:
         self._stand_on([each for words in above for each in self.meant(".".join(words), self.target.path)])
 
     def _stand_on(self, written):
-        """The same for a method of an object that is made of the classes [written], [(class, how sure)]."""
-        self._grow(list(written))
-        self.overrides = any(self.has_from_above(node) for node, _ in written)
+        """The same for a method of an object that is made of the classes [written], [(class, how sure)]: one of them that has only what is private to it
+        ties nothing to the object, but what that stands on does."""
+        from_there = []
+        for node, sure in written:
+            if self._declared(node) and not self._given_by(node):
+                from_there += [(up, min(sure, level)) for up, level in self.above(node)[0] if self.handed(up, node)]
+            else:
+                from_there.append((node, sure))
+        self.overrides = any(self.has_from_above(node) for node, _ in from_there)
+        self._grow(from_there)
+
+    def _given_by(self, node):
+        """The method's symbols in the class [node] that an object made of it, where the method is, has from there."""
+        return [symbol for symbol in self._declared(node) if self.reaches(node, symbol["s"], self.target)]
 
     def _take_overloads(self, owner):
         """Counts in what else the class [owner] calls so: which of its overloads a call means takes the types of what

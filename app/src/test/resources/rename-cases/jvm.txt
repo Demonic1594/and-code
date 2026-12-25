@@ -6233,3 +6233,121 @@ import q.*
 class Star : App() {
     fun h(d: Draft) = with(d) { save(4) } + zzNew(5)
 }
+
+#### an object without a name does not override what is private in the class it is made of
+$ {"symbol": "save", "file": "p/App.kt", "line": 5}
+---- p/App.kt
+package p
+
+class App {
+    val some = object : Draft() {
+        fun save(x: Int): String = "some"
+
+        fun f() = save(1)
+    }
+
+    val other = object : Low() {
+        override fun save(x: Int): String = "other"
+    }
+}
+---- p/Draft.kt
+package p
+
+abstract class Draft {
+    private fun save(x: Int): String = "Draft"
+
+    fun own() = save(2)
+}
+---- p/Low.kt
+package p
+
+open class Low : Draft() {
+    open fun save(x: Int): String = "Low"
+
+    fun f(d: Low) = d.save(3)
+}
+++++ p/App.kt
+package p
+
+class App {
+    val some = object : Draft() {
+        fun zzNew(x: Int): String = "some"
+
+        fun f() = zzNew(1)
+    }
+
+    val other = object : Low() {
+        override fun save(x: Int): String = "other"
+    }
+}
+
+#### an object without a name overrides what is further up than a private method of the class it is made of
+$ {"symbol": "save", "file": "p/App.java", "line": 5}
+---- p/App.java
+package p;
+
+class App {
+    final Top some = new Low() {
+        public int save(int x) {
+            return x;
+        }
+    };
+
+    int f(Top top, Low low) {
+        return top.save(1) + low.save(2);
+    }
+}
+---- p/Low.java
+package p;
+
+class Low extends Top {
+    private int save(String x) {
+        return x.length();
+    }
+
+    int own() {
+        return save("a");
+    }
+}
+---- p/Top.java
+package p;
+
+class Top {
+    public int save(int x) {
+        return -x;
+    }
+}
+++++ p/App.java
+package p;
+
+class App {
+    final Top some = new Low() {
+        public int zzNew(int x) {
+            return x;
+        }
+    };
+
+    int f(Top top, Low low) {
+        return top.zzNew(1) + low.zzNew(2);
+    }
+}
+++++ p/Low.java
+package p;
+
+class Low extends Top {
+    private int zzNew(String x) {
+        return x.length();
+    }
+
+    int own() {
+        return zzNew("a");
+    }
+}
+++++ p/Top.java
+package p;
+
+class Top {
+    public int zzNew(int x) {
+        return -x;
+    }
+}
