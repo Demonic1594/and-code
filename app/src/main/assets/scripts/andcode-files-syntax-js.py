@@ -365,14 +365,20 @@ def _unnamed(source, node, scope):
     return f"{scope}.{'default' if outer.type == 'export_statement' else 'class'}".lstrip(".")
 
 
+def _is_optional(node):
+    """Whether what has the member [node] may be without it: ``{ list?: List }``."""
+    return any(child.type == "?" for child in node.children)
+
+
 def _holds_an_object(node):
     """Whether [node] is the entry of a named object that is an object itself: ``{ list: { load() {} } }``."""
     return node.type == "pair" and _bare(node.child_by_field_name("value")).type == "object" and _has_a_name(node.parent)
 
 
 def _tell_exports(symbols, groups):
-    """Gives ``exports.save = (x) => save(x)`` beside a function of that name a scope, as it is another one."""
-    put = [node.type == "assignment_expression" and not symbol["scope"] for symbol, (node, _, _) in zip(symbols, groups)]
+    """Gives ``exports.save = (x) => save(x)``, or an entry of what a file exports, beside a function of that name a scope, as it is another one."""
+    apart = ("assignment_expression", "pair", "method_definition")
+    put = [node.type in apart and not symbol["scope"] for symbol, (node, _, _) in zip(symbols, groups)]
     tops = {symbol["name"] for symbol, is_put in zip(symbols, put) if not symbol["scope"] and not is_put}
     for symbol, is_put in zip(symbols, put):
         if is_put and symbol["name"] in tops:
@@ -814,6 +820,7 @@ class _Reader(_Types):
         self.imports = []  # (module, what of it), "*" for all and "=" for what it is as a whole
         self.exports = []  # (name, how, what): "at" a place, "by" a name here, "of" (module, name), "is" a type
         self.moved = []  # where an object is written that is all of a module: ``module.exports = { … }``, ``export default { … }``
+        self.optional = []  # the first byte of each member that an object may be without
         self.stars = []  # the modules whose exports are handed on
         self.locals = []
         self.definitions = {node.start_byte: kind for node, kind, _ in groups}
@@ -923,6 +930,7 @@ class _Reader(_Types):
         if name is None:
             return
         static = any(child.type == "static" for child in node.children)
+        self.optional += [node.start_byte] * _is_optional(node)
         self.types.setdefault(node.start_byte, self.type_of(node))
         members.setdefault(_name(self.source, name), []).append((node.start_byte, static))
         if kind == "method_definition" and self.text(name) == "constructor":
@@ -1625,7 +1633,7 @@ def reading(source, declared, captured, broken, language):
         "use": "\n".join(uses), "loc": "\n".join("\t".join(map(str, row)) for row in sorted(reader.locals, key=lambda row: row[2])), "def": defined,
         "err": "\n".join(f"{low}\t{high}" for low, high in broken), "anon": "", "lam": "", "own": "", "bare": "", "cast": "", "is": "",
         "js": marshal.dumps({"bound": reader.bound, "types": reader.types, "has": reader.has, "on": reader.on, "before": reader.before, "imports": reader.imports,
-               "exports": reader.exports, "stars": reader.stars, "added": reader.added, "named": _specifiers(captured, source), "moved": reader.moved,
+               "exports": reader.exports, "stars": reader.stars, "added": reader.added, "named": _specifiers(captured, source), "moved": reader.moved, "optional": reader.optional,
                "loose": language == "javascript" and _EXPORTS.search(source) is not None,
                "bodiless": _bodiless(groups)}),  # packed: as objects it takes ten times what the file does, for as long as the server lives
     }

@@ -117,6 +117,19 @@ class FilesSyntaxNodeScriptTest : FilesSyntaxScriptProject() {
     }
 
     @Test
+    fun `an entry that wraps or calls a function leads to it`() {
+        val wraps = listOf("module.exports = { save: wrapped(save) };", "module.exports = { save: save.bind(null) };")
+        val calls = listOf("module.exports = { save: (x) => save(x) };", "module.exports = { save(x) { return save(x); } };")
+        write(LEGACY, "const store = require('./lib/save');", "function go() { return store.save(1); }")
+        for (handed in wraps + calls) {
+            write(SAVE, "function save(x) { return x; }", "const wrapped = (call) => (x) => call(x);", handed)
+            val callers = tool("files_impact", """{"symbol": "save", "file": "$SAVE", "line": 1}""")
+            assertTrue("$handed $callers", ": go" in callers)
+            if (handed in wraps) assertEquals(handed, listOf("2: likely calls save in go"), uses("save", SAVE, 1)[LEGACY])
+        }
+    }
+
+    @Test
     fun `a file that takes long to read by tree is read by its lines`() {
         write(SAVE, "function save(x) { return x; }", "module.exports = { save };")
         val deep = "{ a: ".repeat(DEEP) + "1" + " }".repeat(DEEP)

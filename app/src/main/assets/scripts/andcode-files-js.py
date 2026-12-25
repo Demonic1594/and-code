@@ -24,6 +24,7 @@ SUFFIXES = (".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mjs", ".cjs")
 LANGUAGES = ("javascript", "typescript")
 MAX_DEEP = 14  # steps from one type to the next that are followed
 _GLOBAL_OBJECTS = {"window", "globalThis", "self", "global"}  # what is put on one of these every file has by its name alone
+_HOLD_MEMBERS = {"class", "function", "interface", "enum", "namespace"}  # what is declared with members of its own
 _SPREAD = "..."  # among the entries of an object: where the last thing is spread in it (see andcode-files-syntax-js.py)
 _FAR = 1 << 40  # where a name of the whole file ends (see andcode-files-syntax-js.py)
 _OUTSIDE = ("outside",)  # something of the language or of a library: none of its members is the project's
@@ -603,22 +604,24 @@ def _is_spread_behind(entries, found):
 
 def _spread_over(value, found, name, seen):
     """As _members, for an object that has [name] itself, at the places [found], and in which something is spread behind that."""
-    over, more = _last_spread(value, name, seen)
-    return (over, more) if over else (found, _CLOSED if more == _CLOSED else _ADDED)
+    over, more, sure = _last_spread(value, name, seen)
+    return (over, more) if sure else ([*over, *found], _CLOSED if more == _CLOSED else _ADDED)
 
 
 def _last_spread(value, name, seen):
-    """As _members, for what is spread in the object [value]: the last that has [name] gives it, for sure where all behind that are known not to."""
-    more = _CLOSED
+    """As _members, for what is spread in the object [value], and whether that has [name] for sure: the last that must have it gives it, or one behind that
+    which may."""
+    found, more = [], _CLOSED
     for typed in reversed(_read(value[1])["on"].get(value[2], ((), ()))[1]):
-        found = []
+        sure = True
         for each in _means(value[1], typed):
             rows, known = _members(each, name, seen) if _is_known(each) else ([], _OPEN)
             found += rows
             more = more if known == _CLOSED else _ADDED
-        if found:
-            return list(dict.fromkeys(found)), more
-    return [], more
+            sure = sure and bool(rows) and not any(at in _read(path)["optional"] for path, at in rows)
+        if sure:
+            return list(dict.fromkeys(found)), more, True
+    return list(dict.fromkeys(found)), more, False
 
 
 def _own_members(path, at, name, how):
@@ -643,7 +646,7 @@ def _from_above(value, name, seen):
     more = _OPEN if _read(path)["broken"] or _is_script(path) else _CLOSED
     if name != "[]" and _own_members(path, at, "[]", how):
         more = _LIBRARY
-    found, known = _last_spread(value, name, seen) if how == "object" else ([], more)
+    found, known, _ = _last_spread(value, name, seen) if how == "object" else ([], more, False)
     if found:
         return found, known
     more = _OPEN if known == _ADDED else more
@@ -805,7 +808,10 @@ def level(site, candidate, peers):
 
 def is_brought(site):
     """Whether the use [site] is of a name alone that its file takes from another module; so too where the time to tell is spent."""
-    return _asked(_is_brought, site) is not False
+    try:
+        return _is_brought(site)  # by what is read of the file already: that takes none of the time for following names
+    except _graph()._TimeUp:  # skipcq: PYL-W0212
+        return True
 
 
 def _is_brought(site):
@@ -819,6 +825,31 @@ def _is_of_a_module(typed):
     while typed is not None and typed[0] in ("get", "await"):
         typed = typed[1]
     return typed is not None and typed[0] == "mod"
+
+
+def is_put_in(node):
+    """Whether the definition [node] is an entry of an object literal."""
+    return _is_a_member(node, "object")
+
+
+def is_put_on(node):
+    """Whether the definition [node] is one that is put on a value of its file later, and not on a function or a class: ``client.save = (x) => x``."""
+    return _is_a_member(node, "value")
+
+
+def _is_a_member(node, how):
+    """Whether the definition [node] is a member of an "object", or of a "value"; as the file is read already, this takes none of the time for following names."""
+    try:
+        at = _place_of(node)
+        said = _read(node.path) if at is not None else None
+    except _graph()._TimeUp:  # skipcq: PYL-W0212
+        return False
+    holder = said["holders"].get(at, (None,))[0] if said else None
+    if holder is None:
+        return False
+    if how == "object":
+        return not isinstance(holder, str) and holder not in said["places"] and holder not in said["kinds"]
+    return isinstance(holder, str) and not any(said["kinds"].get(row[5]) in _HOLD_MEMBERS for row in said["by"].get(holder, ()) if row[4] == "at")
 
 
 def is_handed_on(path, at, name):
@@ -965,12 +996,29 @@ def _level(site, candidate, peers):
         return _of_what_is_found(found, more, peers)
     if any((candidate.path, place) in _named_by_entries(site) for place in _alike(candidate.path, at)):
         return _of_what_is_found(found, more, peers)
-    if how == "short" and _holder_of(candidate.path, at) is not None or _is_given_more(site, found):
-        return 1
+    perhaps = _may_come_to(site, candidate, at, found, how)
+    if perhaps:
+        return perhaps
     if found:
         akin = 0 if how == "asked" else _akin(candidate.path, at, found)  # an entry of an object is one more of what overrides
         return max(akin, 1) if more == _ADDED and _holder_of(candidate.path, at) is not None else akin
     return _level_unsaid(site, candidate, at, peers, more, how)
+
+
+def _may_come_to(site, candidate, at, found, how):
+    """How sure the use [site] is of the [candidate] at [at] by what else is known than what it is [found] to reach; 0 where nothing is."""
+    if how == "short" and _holder_of(candidate.path, at) is not None or _is_given_more(site, found):
+        return 1
+    return 2 if _is_wrapped(site, candidate, at, found) else 0
+
+
+def _is_wrapped(site, candidate, at, found):
+    """Whether the use [site] is of an entry of an object, or of what is put on something, that holds what is made of the function [candidate] at [at] of its
+    file by a call: ``module.exports = { save: wrapped(save) }``."""
+    if not site["use"][3] or candidate.name != site["use"][0] or _holder_of(candidate.path, at) is not None:
+        return False
+    held = [_read(path)["types"].get(place) for path, place in found if path == candidate.path and _holder_of(path, place) is not None and place not in _read(path)["kinds"]]
+    return any(typed is None or typed[0] in ("call", "or") or typed[0] == "of" and typed[1].endswith(".") for typed in held)
 
 
 def _is_given_more(site, found):

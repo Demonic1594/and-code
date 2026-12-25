@@ -2828,6 +2828,8 @@ class _Rename:
         for path, model in self.models.items():
             if self.graph._family(model["lang"]) == self.kin:  # skipcq: PYL-W0212
                 found += [self.graph.Node(path, s, model["lang"]) for s in model["syms"] if s["n"] == self.name and not self._renamed(path, s)]
+        if self.kin == "js" and self.target.member:  # ``client.save = (x) => x`` makes no other method of it
+            found = [node for node in found if self.graph._server("SCRIPTS") is None or not self.graph._server("SCRIPTS").is_put_on(node)]  # skipcq: PYL-W0212
         for node in found:
             self.graph._target_models().setdefault(node.path, self.models[node.path])  # skipcq: PYL-W0212
         return found
@@ -3200,7 +3202,14 @@ class _Rename:
             return self._as_renamed(file, number, column, level)
         if any(self._renamed(file.path, symbol) for symbol in here):
             return EXACT, ""
-        return None if self._is_put_on(file, number, column) else self._as_another(file, number)
+        return None if self._is_put_on(file, number, column) or self._is_of_an_object(file, here) else self._as_another(file, number)
+
+    def _is_of_an_object(self, file, here):
+        """Whether the definitions [here] in a script are entries of an object: the text says what they are, as it does without a tree, for which they are none."""
+        if self.kin != "js" or not self.target.member or file.reading is None:
+            return False
+        nodes = (self.graph.Node(file.path, symbol, file.lang) for symbol in here)
+        return any(self.graph._server("SCRIPTS").is_put_in(node) for node in nodes)  # skipcq: PYL-W0212
 
     def _as_another(self, file, number):
         """The verdict on a definition of the name that is not among those that are renamed."""

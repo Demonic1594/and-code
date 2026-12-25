@@ -42,6 +42,60 @@ class FilesSyntaxRenameScriptTest : FilesSyntaxScriptProject() {
     }
 
     @Test
+    fun `a rename asks about the entry of an object that a function gives as the type`() {
+        write(STORE, "export interface Repo {", "  save(x: number): number;", "}")
+        for (entry in listOf("save(x) { return x; },", "save: (x) => x,", "...given, save(x) { return given.save(x); },")) {
+            write(
+                APP,
+                "import { Repo } from './lib/store';",
+                "export function made(given: Repo): Repo {",
+                "  return {",
+                "    $entry",
+                "  };",
+                "}",
+            )
+            val reply = tool("files_rename_symbol", """{"symbol": "Repo.save", "file": "$STORE", "line": 2, "new_name": "keep"}""")
+            assertTrue(reply, "  $APP:4" in reply)
+        }
+    }
+
+    @Test
+    fun `a rename asks about what is put on a value of a declared type`() {
+        write("src/lib/options.d.ts", "export interface Options {", "  event(x: number): number;", "}")
+        write("src/lib/made.js", "/** @type {import('./options').Options} */", "const options = {};", "export default options;")
+        write(
+            LEGACY,
+            "import options from './lib/made';",
+            "const old = options.event;",
+            "options.event = (e) => old(e);",
+        )
+        val given = """{"symbol": "Options.event", "file": "src/lib/options.d.ts", "line": 2, "new_name": "keep"}"""
+        val reply = tool("files_rename_symbol", given)
+        assertTrue(reply, "  $LEGACY:2: " in reply && "  $LEGACY:3: " in reply)
+    }
+
+    @Test
+    fun `a rename whose time for the trees is spent takes the uses of a constant inside of a function along`() {
+        val text =
+            listOf(
+                "export const api = (() => {",
+                "  const save = (x: number) => {",
+                "    return x;",
+                "  };",
+                "  save(2);",
+                "  return save;",
+                "})();",
+            )
+        write(STORE, *text.toTypedArray())
+        python(
+            "m.MODULES['andcode_files_graph'].CHAIN_BUDGET_S = 0",
+            "given = {'symbol': 'save', 'file': '$STORE', 'line': 2, 'new_name': 'keep', 'dry_run': False}",
+            "m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'files_rename_symbol', 'arguments': given}})",
+        )
+        assertEquals(text.map { it.replace("save", "keep") }, read(STORE).trim().lines())
+    }
+
+    @Test
     fun `a rename takes a value for the one of its block, its function or its prototype`() {
         write(STORE, "export class Session { save(x: number) { return x; } }", "export class Draft { save(x: number) { return x; } }")
         val sessions =

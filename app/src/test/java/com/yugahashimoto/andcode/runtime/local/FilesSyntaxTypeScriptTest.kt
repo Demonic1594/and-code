@@ -456,6 +456,22 @@ class FilesSyntaxTypeScriptTest : FilesSyntaxScriptProject() {
     }
 
     @Test
+    fun `what may be spread over an entry leaves it one that is meant`() {
+        write(STORE, "export class Session { save(x: number) { return x; } }", "export class Draft { save(x: number) { return x; } }")
+        write(
+            APP,
+            "import { Session, Draft } from './lib/store';",
+            "const base = { it: new Session() };",
+            "export function perhaps(on: boolean) { const held = { ...base, ...(on ? { it: new Draft() } : {}) }; held.it.save(1); }",
+            "export function given(more: { it?: Draft }) { const held = { ...base, ...more }; held.it.save(2); }",
+            "export function own(on: boolean) { const held = { it: new Session(), ...(on ? { it: new Draft() } : {}) }; held.it.save(3); }",
+            "export function always() { const held = { ...base, ...{ it: new Draft() } }; held.it.save(4); }",
+        )
+        assertEquals(listOf("3", "4", "5"), uses("Session.save", STORE, 1)[APP].orEmpty().map { it.substringBefore(":") })
+        assertEquals(listOf("3", "4", "5", "6"), uses("Draft.save", STORE, 2)[APP].orEmpty().map { it.substringBefore(":") })
+    }
+
+    @Test
     fun `a value of which only a part is known is of no one class`() {
         write(
             LEGACY,
